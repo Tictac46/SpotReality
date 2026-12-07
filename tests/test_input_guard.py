@@ -177,3 +177,18 @@ def test_stage2_off_fallback_setting():
 def test_event_has_both_verdicts():
     e = inspect(SUSPICIOUS_MSG, stage2=says(True)).to_event()
     assert e["decision"] == "BLOCK" and e["stage1_verdict"] == "SUSPICIOUS" and e["stage2_ran"]
+
+
+def test_stage2_error_is_recorded_and_key_redacted():
+    def broken(text, hints):
+        raise RuntimeError("401 invalid x-api-key sk-ant-api03-SECRETSECRETSECRET")
+    r = inspect(CLEAN_TEXT_MSG, stage2=broken)
+    assert r.stage == "fallback" and "401 invalid x-api-key" in r.stage2_error
+    assert "SECRETSECRET" not in r.stage2_error and "SECRET" not in str(r.to_event())
+
+
+def test_partial_key_echoed_by_provider_is_redacted():
+    def broken(text, hints):
+        raise RuntimeError("Error code: 401 - Incorrect API key provided: EG4Dv7Iv****h0Uf. You can find")
+    r = inspect(CLEAN_TEXT_MSG, stage2=broken)
+    assert "EG4D" not in r.stage2_error and "h0Uf" not in r.stage2_error and "[redacted]" in r.stage2_error

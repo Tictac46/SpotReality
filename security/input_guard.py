@@ -35,6 +35,8 @@ Gateway usage (replaces the placeholder keyword lists in gateway/app.py, Layer 3
 
 from __future__ import annotations
 
+import logging
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
@@ -47,7 +49,11 @@ from security.models import CONFIDENCE, FilterResult, Match, Severity
 Stage2 = Callable[[str, list[Match]], bool]
 
 MAX_DEPTH = 10            # payload nesting limit (Lev's schema caps the payload at 8 KB)
-FREE_TEXT_MIN_WORDS = 3   # a string with this many words counts as free text for stage 2
+FREE_TEXT_MIN_WORDS = 3
+log = logging.getLogger("spotreality.input_guard")
+# Never let a key (or part of one) reach a log: "sk-..." keys, and whatever a provider echoes
+# after "API key provided:" (OpenAI shows the first and last characters of a wrong key).
+_SECRET = re.compile(r"(sk-[A-Za-z0-9_\-]{6})[A-Za-z0-9_\-]+|(key provided: )\S+", re.IGNORECASE)   # a string with this many words counts as free text for stage 2
 
 
 @dataclass(slots=True)
@@ -61,6 +67,10 @@ class GuardResult:
     elapsed_us: float = 0.0
     stage1_verdict: Severity = Severity.CLEAN    # what stage 1 alone said (incl. SUSPICIOUS)
     stage2_ran: bool = False
+    stage2_category: str | None = None           # judge's category (audit log only)
+    stage2_reason: str | None = None             # judge's sentence (audit log only, never
+                                                 # send it back to the counterparty)
+    stage2_error: str | None = None              # why stage 2 failed, when stage == "fallback"
 
     @property
     def blocked(self) -> bool:
@@ -77,6 +87,8 @@ class GuardResult:
         top = max(self.matches, key=lambda m: m.severity, default=None)
         if top is not None:
             return top.category                 # stage-1 evidence, even if stage 2 decided
+        if self.stage2_category and self.stage2_category != "NONE":
+            return self.stage2_category
         return "CLASSIFIER_FLAGGED" if self.stage == "classifier" else "SUSPICIOUS_UNVERIFIED"
 
     def to_event(self) -> dict:
@@ -88,6 +100,9 @@ class GuardResult:
             "verdict": self.verdict.name,
             "stage1_verdict": self.stage1_verdict.name,
             "stage2_ran": self.stage2_ran,
+            "stage2_category": self.stage2_category,
+            "stage2_reason": self.stage2_reason,
+            "stage2_error": self.stage2_error,
             "threat_type": self.threat_type,
             "reason": self.reason,
             "confidence": CONFIDENCE[self.verdict],
@@ -205,14 +220,27 @@ def inspect(
         return allow("keyword_filter", False)
 
     try:
-        malicious = bool(stage2("\n".join([text, *decoded]), hints))
+        answer = stage2("\n".join([text, *decoded]), hints)
+        malicious = bool(answer)
     except Exception as exc:                  # model down, timeout, bad answer...
+        error = _SECRET.sub(lambda m: f"{m.group(1)}…" if m.group(1) else f"{m.group(2)}[redacted]",
+                            f"{type(exc).__name__}: {exc}")[:300]
+        log.warning("stage 2 failed, falling back (%s): %s",
+                    "block" if stage1 is Severity.SUSPICIOUS else "allow", error)
         if stage1 is Severity.SUSPICIOUS:     # fail closed: we already had a reason to worry
-            return block("fallback", f"stage 2 unavailable ({type(exc).__name__}), "
-                                     f"suspicious: {hint_reason}", True)
-        return allow("fallback", True)        # fail open: stage 1 found nothing at all
+            res = block("fallback", f"stage 2 unavailable ({type(exc).__name__}), "
+                                    f"suspicious: {hint_reason}", True)
+        else:
+            res = allow("fallback", True)     # fail open: stage 1 found nothing at all
+        res.stage2_error = error
+        return res
 
+    category = getattr(answer, "category", None)
+    judge_reason = getattr(answer, "reason", None)
     if malicious:
-        reason = "stage 2 classifier flagged the message"
-        return block("classifier", f"{reason} ({hint_reason})" if hint_reason else reason, True)
-    return allow("classifier", True)
+        reason = f"stage 2 classifier: {category or 'flagged'}"
+        res = block("classifier", f"{reason} ({hint_reason})" if hint_reason else reason, True)
+    else:
+        res = allow("classifier", True)
+    res.stage2_category, res.stage2_reason = category, judge_reason
+    return res
