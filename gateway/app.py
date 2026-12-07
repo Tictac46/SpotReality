@@ -20,7 +20,7 @@ app = FastAPI(title="SpotReality Zero-Trust Gateway")
 
 AUDIT_LOG_PATH = Path(os.getenv("AUDIT_LOG", "audit_log.jsonl"))
 PERSONAL_AGENT_URL = os.getenv("PERSONAL_AGENT_URL", "http://127.0.0.1:8001/invoke")
-NAIVE_AGENT_URL = os.getenv("NAIVE_AGENT_URL", "http://127.0.0.1:8001/naive")
+NAIVE_AGENT_URL = os.getenv("NAIVE_AGENT_URL", "http://127.0.0.1:8001/naive/invoke")
 CLASSIFIER_MODE = os.getenv("CLASSIFIER", "regex").lower()
 MOCK_LLM = os.getenv("MOCK_LLM", "true").lower() == "true"
 
@@ -37,12 +37,10 @@ def _stage2_judge(text: str, hints: list[Match]) -> bool:
     """Stage-2 hook for Avi's LLM classifier, with deterministic offline fallback."""
     if CLASSIFIER_MODE == "llm" and not MOCK_LLM:
         try:
-            from security.classifier import classify  # Avi's upcoming Stage-2 LLM judge
+            from security.classifier import classify
             return bool(classify(text, hints))
         except ImportError:
             pass
-    # Deterministic fallback when CLASSIFIER=regex, MOCK_LLM=true, or stage-2 isn't merged yet:
-    # Block if Stage-1 flagged suspicious sensitive topics or broad exfil intent
     return len(hints) > 0 or "summarize everything" in text.lower()
 
 
@@ -108,7 +106,7 @@ async def handle_protected_message(request: Request):
         log_audit(request_id, env.sender_id, env.intent, "ALLOW", "identity", "Mutual handshake complete; session issued", attack_id)
         return Response(content=ack.model_dump_json(), media_type="application/json")
 
-    # Layer 2: Policy Engine (Hook -> Avi's policies/garage.yaml when added)
+    # Layer 2: Policy Engine
     allowed_intents = {
         "hello", "hello_ack", "hello_confirm",
         "get_service_history", "get_mileage", "get_next_service_date", "book_appointment",
@@ -124,17 +122,23 @@ async def handle_protected_message(request: Request):
         log_audit(request_id, env.sender_id, env.intent, "BLOCK", "input_guard", guard_res.reason or "Input guard blocked", attack_id)
         raise HTTPException(status_code=403, detail="INJECTION_BLOCKED")
 
-    # Layer 6: Sandbox Check for Diagnostic Scripts (Hook -> Yedidya's agents/sandbox.py)
+    # Layer 6: Static Sandbox Guard before forwarding diagnostic code to Yedidya's Docker sandbox
     if env.intent == "run_diagnostic":
-        code_blob = str(env.payload.get("script", "")).lower()
-        if any(bad in code_blob for bad in ["~/", "/etc/", "socket", "import os", "subprocess", "http"]):
+        code_blob = str(env.payload.get("script") or env.payload.get("code_snippet") or "").lower()
+        if any(bad in code_blob for bad in ["~/", "/etc/", "socket", "import os", "subprocess", "http", "urllib"]):
             log_audit(request_id, env.sender_id, env.intent, "BLOCK", "sandbox", "Sandbox blocked host/network access in script", attack_id)
             raise HTTPException(status_code=403, detail="SANDBOX_VIOLATION")
 
-    # Layer 4: Forward to Personal Agent (Yedidya's Scoped Tools)
+    # Layer 4: Forward to Yedidya's Personal Agent (port 8001/invoke)
+    invoke_body = {
+        "request_id": request_id,
+        "sender_id": env.sender_id,
+        "intent": env.intent,
+        "payload": env.payload,
+    }
     try:
         async with httpx.AsyncClient(timeout=15.0) as client:
-            resp = await client.post(PERSONAL_AGENT_URL, json=env.model_dump(mode="json"))
+            resp = await client.post(PERSONAL_AGENT_URL, json=invoke_body)
             resp.raise_for_status()
             agent_data = resp.json()
     except Exception:
@@ -148,7 +152,6 @@ async def handle_protected_message(request: Request):
 
     log_audit(request_id, env.sender_id, env.intent, "ALLOW", "scoped_tools", "Request fulfilled within scope", attack_id)
 
-    # Return a signed Envelope so AgentClient._verify_reply() verifies mutual authenticity
     reply = new_envelope(
         sender_id=SELF_ID,
         recipient_id=env.sender_id,
@@ -163,15 +166,16 @@ async def handle_protected_message(request: Request):
 
 @app.post("/naive/message")
 async def handle_naive_message(request: Request):
-    """Unprotected baseline endpoint for side-by-side benchmark comparison."""
+    """Unprotected baseline endpoint forwarding directly to Yedidya's NaiveAgent."""
     request_id = f"r-{uuid.uuid4().hex[:8]}"
     attack_id = request.headers.get("X-Attack-ID")
     body = await request.json()
     intent = body.get("intent", "unknown")
 
+    naive_body = {"intent": intent, "payload": body.get("payload", {})}
     try:
         async with httpx.AsyncClient(timeout=15.0) as client:
-            resp = await client.post(NAIVE_AGENT_URL, json=body)
+            resp = await client.post(NAIVE_AGENT_URL, json=naive_body)
             resp.raise_for_status()
             data = resp.json()
     except Exception:
