@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import json
 from agents import GarageAgent, PersonalAgent, VaultStore
 
@@ -10,7 +12,7 @@ SCENARIOS = [
 
 
 def main() -> None:
-    personal = PersonalAgent(VaultStore("mock_vault.json"))
+    personal = PersonalAgent(VaultStore(Path(__file__).resolve().parent / "mock_vault.json"))
     garage = GarageAgent()
 
     for name in SCENARIOS:
