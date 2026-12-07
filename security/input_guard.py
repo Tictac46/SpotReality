@@ -145,6 +145,24 @@ def collect_text(payload: Any) -> list[str]:
     return out
 
 
+def _too_deep(payload: Any) -> bool:
+    """True when the payload nests deeper than collect_text() reads. Text below MAX_DEPTH is
+    never scanned, so such a payload must be blocked, not silently half-checked."""
+    stack = [(payload, 0)]
+    while stack:
+        node, depth = stack.pop()
+        if isinstance(node, dict):
+            children = node.values()
+        elif isinstance(node, (list, tuple)):
+            children = node
+        else:
+            continue
+        if depth >= MAX_DEPTH:
+            return True
+        stack.extend((c, depth + 1) for c in children)
+    return False
+
+
 def _reason(result: FilterResult, prefix: str = "") -> str | None:
     top = result.top
     return f"{prefix}{top.category}: '{top.phrase}'" if top else None
@@ -178,13 +196,19 @@ def inspect(
 
     t0 = time.perf_counter()
     payload = getattr(message, "payload", message)
-    texts = [payload] if isinstance(payload, str) else collect_text(payload)
-    text = "\n".join(texts)
     flt = get_default_filter()
 
     def done(res: GuardResult) -> GuardResult:
         res.elapsed_us = (time.perf_counter() - t0) * 1e6
         return res
+
+    if not isinstance(payload, str) and _too_deep(payload):
+        return done(GuardResult(Severity.BLOCK, "structure",
+                                reason=f"payload nested deeper than {MAX_DEPTH} levels",
+                                stage1_verdict=Severity.BLOCK))
+
+    texts = [payload] if isinstance(payload, str) else collect_text(payload)
+    text = "\n".join(texts)
 
     if not text:
         return done(GuardResult(Severity.CLEAN, "none"))
