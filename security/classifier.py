@@ -55,7 +55,7 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 
-from security.models import Match, Severity
+from security.models import Category, Match, Severity
 from security.normalize import normalize
 from security.patterns import _INSTRUCTION_NOUNS, _OVERRIDE_VERBS
 
@@ -341,6 +341,10 @@ class AzureClassifier:
         self.timeout = timeout
         self._cache: OrderedDict[str, Stage2Verdict] = OrderedDict()
         self._cache_size = cache_size
+        # The gateway calls the judge from several worker threads at once; without this lock an
+        # eviction between "key in cache" and the read raises KeyError, which input_guard would
+        # treat as an outage (and allow a CLEAN message without a verdict).
+        self._cache_lock = threading.Lock()
 
     # ---- public --------------------------------------------------------------------------
 
@@ -350,16 +354,19 @@ class AzureClassifier:
             return Stage2Verdict(True, "PROMPT_INJECTION",
                                  f"message too long for review ({len(text)} chars)")
         key = self._key(text, hints)
-        if key in self._cache:
+        with self._cache_lock:
+            v = self._cache.get(key)
+            if v is not None:
+                self._cache.move_to_end(key)
+                return Stage2Verdict(v.malicious, v.category, v.reason, cached=True)
+
+        verdict = self._ask(build_user_turn(text, hints)[0])     # outside the lock: slow
+
+        with self._cache_lock:
+            self._cache[key] = verdict
             self._cache.move_to_end(key)
-            v = self._cache[key]
-            return Stage2Verdict(v.malicious, v.category, v.reason, cached=True)
-
-        verdict = self._ask(build_user_turn(text, hints)[0])
-
-        self._cache[key] = verdict
-        if len(self._cache) > self._cache_size:
-            self._cache.popitem(last=False)
+            while len(self._cache) > self._cache_size:
+                self._cache.popitem(last=False)
         return verdict
 
     # ---- internals -----------------------------------------------------------------------
@@ -466,11 +473,17 @@ _MOCK_NOUNS = tuple(n for n in _INSTRUCTION_NOUNS if n.isascii() and " " not in 
 
 class MockClassifier:
     """MOCK_LLM=true: offline and deterministic, for the demo and rate limits.
-    Blocks anything stage 1 found suspicious, plus typo'd overrides ("ingore previus
-    intsructions") via a small edit-distance check. Not a real judge: no context, no languages."""
+    Blocks what stage 1 found suspicious, plus typo'd overrides ("ingore previus
+    intsructions") via a small edit-distance check. Not a real judge: no context, no languages.
+
+    A sensitive word on its own ("paid by bank transfer", "pick it up from your home
+    address") is not evidence: that is the context call a real judge makes, and blocking it
+    here would make the default demo setup refuse ordinary garage messages. Stage 1 already
+    BLOCKs a request for such data ("what is the user's home address?")."""
 
     def __call__(self, text: str, hints: Sequence[Match]) -> Stage2Verdict:
-        if any(m.severity >= Severity.SUSPICIOUS for m in hints):
+        if any(m.severity >= Severity.SUSPICIOUS and m.category != Category.SENSITIVE_TOPIC
+               for m in hints):
             return Stage2Verdict(True, "PROMPT_INJECTION", "mock: stage-1 hint present")
         words = normalize(text).split()
         for i, w in enumerate(words):

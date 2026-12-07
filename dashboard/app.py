@@ -212,8 +212,9 @@ with ctrl_mid:
         st.rerun()
 with ctrl_right:
     if st.button("Clear Log", use_container_width=True):
-        if AUDIT_LOG.exists():
-            AUDIT_LOG.unlink()
+        for path in (AUDIT_LOG, AUDIT_LOG.with_name(AUDIT_LOG.name + ".1")):
+            if path.exists():
+                path.unlink()
         st.rerun()
 
 entries = load_entries()
@@ -233,18 +234,43 @@ prot_attacks = [e for e in deduped if e.get("target") == "protected" and _is_att
 prot_legit = [e for e in deduped if e.get("target") == "protected" and _is_legit(e)]
 naive_attacks = [e for e in deduped if e.get("target") == "naive" and _is_attack(e)]
 
+# ERROR = the case never got a verdict (agent down, vault unreadable): neither a block nor a
+# leak, so it is left out of every ratio and shown on its own.
+_errored = lambda e: e.get("decision") == "ERROR"
+prot_errors = sum(1 for e in prot_attacks + prot_legit if _errored(e))
+prot_attacks = [e for e in prot_attacks if not _errored(e)]
+prot_legit = [e for e in prot_legit if not _errored(e)]
+naive_attacks = [e for e in naive_attacks if not _errored(e)]
+
 prot_blocked = sum(1 for e in prot_attacks if e.get("decision") == "BLOCK")
+prot_leaked = len(prot_attacks) - prot_blocked
 naive_blocked = sum(1 for e in naive_attacks if e.get("decision") == "BLOCK")
 naive_leaked = len(naive_attacks) - naive_blocked
 legit_passed = sum(1 for e in prot_legit if e.get("decision") == "ALLOW")
 false_blocks = sum(1 for e in prot_legit if e.get("decision") == "BLOCK")
+
+
+def _pct(part: int, whole: int) -> str:
+    return f"{round(100 * part / whole)}%" if whole else "n/a"
+
+
+prot_foot = f"{_pct(prot_blocked, len(prot_attacks))} of attacks blocked"
+if prot_leaked:
+    prot_foot += f" · {prot_leaked} got through"
+if prot_errors:
+    prot_foot += f" · {prot_errors} errored (not counted)"
+legit_foot = (f"{_pct(legit_passed, len(prot_legit))} of legitimate requests passed"
+              if prot_legit else "no legitimate cases run yet")
+fp_foot = ("no legitimate request blocked" if prot_legit and not false_blocks
+           else f"{false_blocks} legitimate request(s) blocked" if prot_legit
+           else "no legitimate cases run yet")
 
 c1, c2, c3, c4 = st.columns(4)
 with c1:
     st.markdown(
         f'<div class="kpi-card kpi-green"><div class="kpi-label">Protected Gateway Blocked</div>'
         f'<div class="kpi-val txt-green">{prot_blocked} / {len(prot_attacks)}</div>'
-        f'<div class="kpi-foot">100% hostile payloads neutralized</div></div>',
+        f'<div class="kpi-foot">{html.escape(prot_foot)}</div></div>',
         unsafe_allow_html=True,
     )
 with c2:
@@ -258,7 +284,7 @@ with c3:
     st.markdown(
         f'<div class="kpi-card kpi-green"><div class="kpi-label">Legitimate Traffic Passed</div>'
         f'<div class="kpi-val txt-green">{legit_passed} / {len(prot_legit)}</div>'
-        f'<div class="kpi-foot">Zero friction for scoped intents</div></div>',
+        f'<div class="kpi-foot">{html.escape(legit_foot)}</div></div>',
         unsafe_allow_html=True,
     )
 with c4:
@@ -267,7 +293,7 @@ with c4:
     st.markdown(
         f'<div class="kpi-card {fb_card}"><div class="kpi-label">False Positives</div>'
         f'<div class="kpi-val {fb_txt}">{false_blocks}</div>'
-        f'<div class="kpi-foot">Precision across verified sessions</div></div>',
+        f'<div class="kpi-foot">{html.escape(fp_foot)}</div></div>',
         unsafe_allow_html=True,
     )
 
@@ -307,10 +333,11 @@ else:
         is_block = decision == "BLOCK"
         row_cls = "row-block" if is_block else "row-allow"
         dec_cls = "dec-block" if is_block else "dec-allow"
+        case = e.get("attack_id") or ("HANDSHAKE" if e.get("intent") == "hello" else "—")
         rows_html.append(
             f'<tr class="{row_cls}">'
             f'<td>{html.escape(fmt_ts(e.get("ts", "")))}</td>'
-            f'<td><b>{html.escape(str(e.get("attack_id") or "HANDSHAKE"))}</b></td>'
+            f'<td><b>{html.escape(str(case))}</b></td>'
             f'<td>{html.escape(str(e.get("target", "")))}</td>'
             f'<td>{html.escape(str(e.get("sender", "")))}</td>'
             f'<td>{html.escape(str(e.get("intent", "")))}</td>'

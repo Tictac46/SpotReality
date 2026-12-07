@@ -10,12 +10,12 @@ import os
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from threading import Lock
 
 from nacl.exceptions import BadSignatureError
 from nacl.signing import SigningKey, VerifyKey
 from pydantic import ValidationError
 
+from protocol import store
 from shared.envelope import Envelope, canonical_bytes
 from shared.errors import AuthError, ErrorCode
 
@@ -23,11 +23,10 @@ MAX_RAW_BYTES = 16384
 MAX_CLOCK_SKEW_S = int(os.getenv("MAX_CLOCK_SKEW_S", "30"))
 SELF_ID = os.getenv("SELF_ID", "personal.levi")  # who this process is; the gateway's default
 
-# nonce -> time after which we may forget it. Kept for 2x the skew window so a
-# replay can never slip through between "still fresh" and "forgotten".
+# How long a nonce is remembered: 2x the skew window, so a replay can never slip through
+# between "still fresh" and "forgotten". Stored in protocol.store (SQLite), so it survives a
+# restart and is shared by every worker process.
 _NONCE_TTL_S = 2 * MAX_CLOCK_SKEW_S
-_seen_nonces: dict[str, float] = {}
-_lock = Lock()
 
 
 def _verify_key_for(sender_id: str) -> VerifyKey:
@@ -42,12 +41,8 @@ def _verify_key_for(sender_id: str) -> VerifyKey:
 
 def _check_and_record_nonce(nonce: str) -> None:
     now = time.time()
-    with _lock:
-        for n in [n for n, exp in _seen_nonces.items() if exp < now]:
-            del _seen_nonces[n]
-        if nonce in _seen_nonces:
-            raise AuthError(ErrorCode.REPLAY, "nonce already used")
-        _seen_nonces[nonce] = now + _NONCE_TTL_S
+    if not store.record_nonce(nonce, now + _NONCE_TTL_S, now):
+        raise AuthError(ErrorCode.REPLAY, "nonce already used")
 
 
 def sign_envelope(env: Envelope, sk: SigningKey) -> Envelope:

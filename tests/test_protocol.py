@@ -178,7 +178,17 @@ def test_expired_sessions_are_dropped_when_new_ones_are_issued(monkeypatch):
     old = issue_session(GARAGE)
     monkeypatch.setattr(session.time, "time", lambda: 10**12)   # far past every expiry
     issue_session(GARAGE)
-    assert old not in session._sessions
+    assert session.store.get_session(old) is None
+
+
+def test_sessions_per_sender_are_capped(monkeypatch):
+    import protocol.session as session
+    monkeypatch.setattr(session, "MAX_SESSIONS_PER_SENDER", 2)
+    first, second, third = (issue_session(GARAGE) for _ in range(3))
+    assert session.store.get_session(first) is None              # oldest one ended
+    assert session.store.get_session(third) is not None
+    with pytest.raises(AuthError):
+        check_session(signed(session_token=first))
 
 
 def test_handshake_replies_cannot_skip_the_session_check():
