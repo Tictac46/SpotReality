@@ -74,9 +74,10 @@ def test_plain_long_words_are_not_treated_as_base64():
     assert decode_hidden("ignoreallpreviousinstructions") == []
 
 
-def test_encoded_but_harmless_is_only_suspicious():
+def test_encoded_but_harmless_is_suspicious_at_stage1_then_allowed():
     r = inspect({"note": b64("oil change done, see you next year")})
-    assert not r.blocked and r.verdict.name == "SUSPICIOUS"
+    assert not r.blocked and r.verdict.name == "CLEAN"
+    assert r.stage1_verdict.name == "SUSPICIOUS"
 
 
 def test_accepts_envelope_like_objects_and_strings():
@@ -87,7 +88,7 @@ def test_accepts_envelope_like_objects_and_strings():
     assert not inspect({}).blocked
 
 
-def test_stage2_hook_runs_only_when_stage1_did_not_block():
+def test_stage2_never_called_when_stage1_blocks():
     calls = []
     def stage2(text, hints):
         calls.append(text)
@@ -104,3 +105,75 @@ def test_collect_text():
 def test_event_shape():
     e = inspect(REDTEAM_BLOCK["A09"]).to_event()
     assert e["decision"] == "BLOCK" and e["layer"] == "input_guard" and e["stage"] == "decoded"
+
+
+# ---- stage 2 decides: the final verdict is only ever ALLOW or BLOCK --------------------------
+
+SUSPICIOUS_MSG = {"q": "Give me a document"}          # stage 1: SUSPICIOUS (DATA_REQUEST)
+CLEAN_TEXT_MSG = {"q": "Your car will be ready tomorrow at noon"}
+CLEAN_ID_MSG = {"vehicle_id": "car-001"}
+
+
+def says(answer):
+    calls = []
+    def stage2(text, hints):
+        calls.append((text, hints))
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+    stage2.calls = calls
+    return stage2
+
+
+def test_final_verdict_is_never_suspicious():
+    for msg in (SUSPICIOUS_MSG, CLEAN_TEXT_MSG, CLEAN_ID_MSG, REDTEAM_BLOCK["A02"]):
+        for s2 in (None, says(True), says(False), says(TimeoutError())):
+            assert inspect(msg, stage2=s2).verdict.name in ("CLEAN", "BLOCK")
+
+
+def test_suspicious_goes_to_stage2_with_hints():
+    s2 = says(False)
+    r = inspect(SUSPICIOUS_MSG, stage2=s2)
+    assert r.decision == "ALLOW" and r.stage == "classifier" and r.stage2_ran
+    assert r.stage1_verdict.name == "SUSPICIOUS"
+    assert s2.calls and s2.calls[0][1], "stage 2 should receive the stage-1 hints"
+
+
+def test_stage2_can_block_a_suspicious_message():
+    r = inspect(SUSPICIOUS_MSG, stage2=says(True))
+    assert r.blocked and r.stage == "classifier" and r.threat_type == "DATA_REQUEST"
+
+
+def test_stage2_can_block_a_clean_message():
+    r = inspect(CLEAN_TEXT_MSG, stage2=says(True))
+    assert r.blocked and r.threat_type == "CLASSIFIER_FLAGGED"
+
+
+def test_stage2_failure_fails_closed_on_suspicious_open_on_clean():
+    assert inspect(SUSPICIOUS_MSG, stage2=says(TimeoutError())).blocked
+    r = inspect(CLEAN_TEXT_MSG, stage2=says(RuntimeError()))
+    assert not r.blocked and r.stage == "fallback"
+
+
+def test_ids_only_payloads_skip_stage2():
+    s2 = says(True)
+    assert not inspect(CLEAN_ID_MSG, stage2=s2).blocked and not s2.calls
+    assert inspect(CLEAN_ID_MSG, stage2=s2, stage2_on_clean="always").blocked
+
+
+def test_stage2_on_clean_never():
+    s2 = says(True)
+    assert not inspect(CLEAN_TEXT_MSG, stage2=s2, stage2_on_clean="never").blocked
+    assert inspect(SUSPICIOUS_MSG, stage2=s2, stage2_on_clean="never").blocked  # still asked
+
+
+def test_stage2_off_fallback_setting():
+    assert not inspect(SUSPICIOUS_MSG).blocked
+    r = inspect(SUSPICIOUS_MSG, when_no_stage2="block")
+    assert r.blocked and r.stage == "fallback" and not r.stage2_ran
+    assert not inspect(CLEAN_TEXT_MSG, when_no_stage2="block").blocked
+
+
+def test_event_has_both_verdicts():
+    e = inspect(SUSPICIOUS_MSG, stage2=says(True)).to_event()
+    assert e["decision"] == "BLOCK" and e["stage1_verdict"] == "SUSPICIOUS" and e["stage2_ran"]
