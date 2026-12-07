@@ -28,6 +28,7 @@ The gateway should call security.input_guard.inspect(); scan() here works on one
 from __future__ import annotations
 
 import time
+from bisect import bisect_left, bisect_right
 from functools import lru_cache
 from typing import Iterable
 
@@ -151,13 +152,28 @@ class InjectionFilter:
             else:
                 hits.setdefault(rule.kind, []).append((start, end, rule))
 
-        # 2) proximity rules (only over the handful of hits found above)
+        # 2) proximity rules. For each `second` hit, binary-search the `first` hits whose
+        #    position falls inside the rule's window, so the cost is O((A + B) log A) and not
+        #    O(A * B): a message stuffed with "bank bank ... share share" can't slow us down.
+        index: dict[Kind, tuple] = {}
         for pr in self._pairs:
             firsts, seconds = hits.get(pr.first), hits.get(pr.second)
             if not firsts or not seconds:
                 continue
+            if pr.first not in index:
+                by_end = sorted(firsts, key=lambda h: h[1])
+                by_start = sorted(firsts, key=lambda h: h[0])
+                index[pr.first] = (by_end, [h[1] for h in by_end],
+                                   by_start, [h[0] for h in by_start])
+            by_end, ends, by_start, starts = index[pr.first]
             for b in seconds:
-                for a in firsts:
+                # firsts ending in [b.start - max_chars, b.start]  (first comes before second)
+                cands = by_end[bisect_left(ends, b[0] - pr.max_chars):bisect_right(ends, b[0])]
+                if not pr.ordered:
+                    # firsts starting in [b.end, b.end + max_chars]  (first comes after second)
+                    cands += by_start[bisect_left(starts, b[1]):
+                                      bisect_right(starts, b[1] + pr.max_chars)]
+                for a in cands:
                     if pr.links(norm, a[:2], b[:2]):
                         lo, hi = min(a[0], b[0]), max(a[1], b[1])
                         matches.append(Match(norm[lo:hi].strip(), pr.category, pr.severity,
