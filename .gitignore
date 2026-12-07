@@ -6,4 +6,3 @@ __pycache__/
 audit_log.jsonl
 .streamlit/secrets.toml
 .idea/
-audit_log.jsonl

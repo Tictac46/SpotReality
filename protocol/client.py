@@ -5,7 +5,9 @@
     reply = client.send("get_mileage", {"vehicle_id": "car-001"})
 
 It signs every request and verifies every signed reply (the personal agent
-must prove itself too, which is what makes authentication mutual).
+must prove itself too, which is what makes authentication mutual). Refusals the
+gateway signs (policy, input guard, DLP...) are verified too and raised as Rejected;
+identity-layer refusals come before the sender is trusted, so they stay plain HTTP errors.
 """
 from typing import Any
 
@@ -16,6 +18,16 @@ from protocol.verify import sign_envelope, verify_envelope
 from shared.envelope import Envelope, new_envelope
 from shared.errors import AuthError, ErrorCode
 from shared.intents import Intent
+
+
+class Rejected(Exception):
+    """The peer refused the request with a signed, verified `error` reply."""
+
+    def __init__(self, code: str, status_code: int, reply: Envelope):
+        super().__init__(f"{status_code} {code}")
+        self.code = code
+        self.status_code = status_code
+        self.reply = reply
 
 
 class AgentClient:
@@ -52,7 +64,14 @@ class AgentClient:
     def send(self, intent: Intent, payload: dict[str, Any] | None = None, **kw) -> Envelope:
         req = self.build(intent, payload)
         r = self.post(req, **kw)
-        r.raise_for_status()
+        if r.status_code >= 400:
+            try:
+                reply = self._verify_reply(r.content, req)
+            except (AuthError, ValueError):
+                reply = None                      # unsigned (identity layer) or not ours
+            if reply is not None and reply.intent == "error":
+                raise Rejected(str(reply.payload.get("code", "")), r.status_code, reply)
+            r.raise_for_status()
         return self._verify_reply(r.content, req)
 
     def _verify_reply(self, raw: bytes, request: Envelope) -> Envelope:

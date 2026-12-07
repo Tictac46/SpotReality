@@ -1,8 +1,7 @@
 """Sessions and the handshake.
 
 Every message is already authenticated by its own signature; sessions add
-lifetime (expire after SESSION_TTL_S, forcing a fresh handshake), a place to
-remember consent decisions, and a guarantee that requests only follow a handshake.
+lifetime (expire after SESSION_TTL_S, forcing a fresh handshake) and a guarantee that requests only follow a handshake.
 
 Handshake (2 messages, both signed):
     garage   -> hello      (no session_token)
@@ -12,7 +11,7 @@ The signed hello proves the garage; the signed hello_ack proves the personal age
 import os
 import secrets
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from threading import Lock
 
 from nacl.signing import SigningKey
@@ -29,7 +28,6 @@ HANDSHAKE_INTENTS = {"hello"}
 class Session:
     sender_id: str
     expires_at: float
-    consents: set[str] = field(default_factory=set)  # for the consent prompt (Avi)
 
 
 _sessions: dict[str, Session] = {}
