@@ -30,7 +30,7 @@ def generate(agent_id: str, overwrite: bool = False) -> None:
         KEYS_DIR.mkdir(parents=True, exist_ok=True)
         sk = SigningKey.generate()
         key_path.write_text(base64.b64encode(bytes(sk)).decode())
-        key_path.chmod(0o600)
+        key_path.chmod(0o600)                                           # low-scale security solution
         print(f"wrote  {key_path}")
 
     pub = base64.b64encode(bytes(sk.verify_key)).decode()
