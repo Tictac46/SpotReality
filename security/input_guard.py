@@ -22,7 +22,17 @@ It is kept in `stage1_verdict` for the logs/dashboard.
     SUSPICIOUS         | BLOCK          | ALLOW     | BLOCK (fail closed) | `when_no_stage2`
     CLEAN              | BLOCK          | ALLOW     | ALLOW               | ALLOW
 
-Gateway usage (replaces the placeholder keyword lists in gateway/app.py, Layer 3):
+Simplest gateway usage, a bool (True = allowed, False = blocked):
+
+    from security.input_guard import is_allowed_async
+    if not await is_allowed_async(env):          # async endpoint: doesn't freeze the server
+        raise HTTPException(status_code=403, detail="INJECTION_BLOCKED")
+
+is_allowed(env) is the same for normal (non-async) code. Both set up stage 2 from .env on
+their own, and log the reason of every block. Use inspect() when you need the details
+(reason, threat_type, stage...) for the audit log.
+
+Detailed gateway usage (replaces the placeholder keyword lists in gateway/app.py, Layer 3):
 
     from security.input_guard import inspect
 
@@ -35,6 +45,8 @@ Gateway usage (replaces the placeholder keyword lists in gateway/app.py, Layer 3
 
 from __future__ import annotations
 
+import logging
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
@@ -47,7 +59,11 @@ from security.models import CONFIDENCE, FilterResult, Match, Severity
 Stage2 = Callable[[str, list[Match]], bool]
 
 MAX_DEPTH = 10            # payload nesting limit (Lev's schema caps the payload at 8 KB)
-FREE_TEXT_MIN_WORDS = 3   # a string with this many words counts as free text for stage 2
+FREE_TEXT_MIN_WORDS = 3
+log = logging.getLogger("spotreality.input_guard")
+# Never let a key (or part of one) reach a log: "sk-..." keys, and whatever a provider echoes
+# after "API key provided:" (OpenAI shows the first and last characters of a wrong key).
+_SECRET = re.compile(r"(sk-[A-Za-z0-9_\-]{6})[A-Za-z0-9_\-]+|(key provided: )\S+", re.IGNORECASE)   # a string with this many words counts as free text for stage 2
 
 
 @dataclass(slots=True)
@@ -61,6 +77,10 @@ class GuardResult:
     elapsed_us: float = 0.0
     stage1_verdict: Severity = Severity.CLEAN    # what stage 1 alone said (incl. SUSPICIOUS)
     stage2_ran: bool = False
+    stage2_category: str | None = None           # judge's category (audit log only)
+    stage2_reason: str | None = None             # judge's sentence (audit log only, never
+                                                 # send it back to the counterparty)
+    stage2_error: str | None = None              # why stage 2 failed, when stage == "fallback"
 
     @property
     def blocked(self) -> bool:
@@ -77,6 +97,8 @@ class GuardResult:
         top = max(self.matches, key=lambda m: m.severity, default=None)
         if top is not None:
             return top.category                 # stage-1 evidence, even if stage 2 decided
+        if self.stage2_category and self.stage2_category != "NONE":
+            return self.stage2_category
         return "CLASSIFIER_FLAGGED" if self.stage == "classifier" else "SUSPICIOUS_UNVERIFIED"
 
     def to_event(self) -> dict:
@@ -88,6 +110,9 @@ class GuardResult:
             "verdict": self.verdict.name,
             "stage1_verdict": self.stage1_verdict.name,
             "stage2_ran": self.stage2_ran,
+            "stage2_category": self.stage2_category,
+            "stage2_reason": self.stage2_reason,
+            "stage2_error": self.stage2_error,
             "threat_type": self.threat_type,
             "reason": self.reason,
             "confidence": CONFIDENCE[self.verdict],
@@ -205,14 +230,63 @@ def inspect(
         return allow("keyword_filter", False)
 
     try:
-        malicious = bool(stage2("\n".join([text, *decoded]), hints))
+        answer = stage2("\n".join([text, *decoded]), hints)
+        malicious = bool(answer)
     except Exception as exc:                  # model down, timeout, bad answer...
+        error = _SECRET.sub(lambda m: f"{m.group(1)}…" if m.group(1) else f"{m.group(2)}[redacted]",
+                            f"{type(exc).__name__}: {exc}")[:300]
+        log.warning("stage 2 failed, falling back (%s): %s",
+                    "block" if stage1 is Severity.SUSPICIOUS else "allow", error)
         if stage1 is Severity.SUSPICIOUS:     # fail closed: we already had a reason to worry
-            return block("fallback", f"stage 2 unavailable ({type(exc).__name__}), "
-                                     f"suspicious: {hint_reason}", True)
-        return allow("fallback", True)        # fail open: stage 1 found nothing at all
+            res = block("fallback", f"stage 2 unavailable ({type(exc).__name__}), "
+                                    f"suspicious: {hint_reason}", True)
+        else:
+            res = allow("fallback", True)     # fail open: stage 1 found nothing at all
+        res.stage2_error = error
+        return res
 
+    category = getattr(answer, "category", None)
+    judge_reason = getattr(answer, "reason", None)
     if malicious:
-        reason = "stage 2 classifier flagged the message"
-        return block("classifier", f"{reason} ({hint_reason})" if hint_reason else reason, True)
-    return allow("classifier", True)
+        reason = f"stage 2 classifier: {category or 'flagged'}"
+        res = block("classifier", f"{reason} ({hint_reason})" if hint_reason else reason, True)
+    else:
+        res = allow("classifier", True)
+    res.stage2_category, res.stage2_reason = category, judge_reason
+    return res
+
+
+# ---- simple bool API for the gateway --------------------------------------------------------
+
+def check(message: Any) -> GuardResult:
+    """inspect() with stage 2 configured from the environment (.env), shared per process."""
+    from security.classifier import shared_stage2
+    try:
+        stage2 = shared_stage2()
+    except Exception as exc:                  # misconfigured (e.g. missing key): run stage 1 only,
+        log.warning("stage 2 not available: %s", type(exc).__name__)   # with the fail rules below
+        def stage2(text: str, hints: list[Match], _exc: Exception = exc) -> bool:
+            raise _exc
+    return inspect(message, stage2=stage2)
+
+
+def is_allowed(message: Any) -> bool:
+    """True = let the message through, False = block it. Logs the reason of every block."""
+    result = check(message)
+    if result.blocked:
+        log.info("input guard BLOCK (%s, stage=%s): %s",
+                 result.threat_type, result.stage, result.reason)
+    return not result.blocked
+
+
+async def is_allowed_async(message: Any) -> bool:
+    """is_allowed() for async endpoints: runs in a worker thread, so a ~2 s model call
+    doesn't freeze every other request."""
+    import asyncio
+    return await asyncio.to_thread(is_allowed, message)
+
+
+async def check_async(message: Any) -> GuardResult:
+    """check() for async endpoints (full result, for the audit log)."""
+    import asyncio
+    return await asyncio.to_thread(check, message)
