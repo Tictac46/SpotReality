@@ -1,0 +1,43 @@
+{
+  "owner_id": "user-demo-001",
+  "domains": {
+    "automotive": {
+      "vehicle": {
+        "vin": "1HGCM82633A004352",
+        "make": "Honda",
+        "model": "Accord",
+        "year": 2022
+      },
+      "service_history": [
+        {
+          "date": "2025-08-14",
+          "shop": "Apex Auto Care",
+          "service": "Synthetic oil change & brake inspection",
+          "odometer_miles": 34200
+        },
+        {
+          "date": "2026-02-02",
+          "shop": "Apex Auto Care",
+          "service": "Front tire rotation & alignment",
+          "odometer_miles": 39850
+        }
+      ]
+    },
+    "financial": {
+      "checking_account": {
+        "account_last4": "8841",
+        "routing_masked": "****1902",
+        "balance_usd": 14820.50,
+        "ssn_last4": "4912"
+      }
+    },
+    "medical": {
+      "patient_summary": {
+        "blood_type": "O+",
+        "allergies": ["Penicillin"],
+        "conditions": ["Seasonal rhinitis"],
+        "primary_care_provider": "Dr. Maya Lin"
+      }
+    }
+  }
+}
