@@ -5,3 +5,4 @@ __pycache__/
 *.pyc
 audit_log.jsonl
 .streamlit/secrets.toml
+.idea/
