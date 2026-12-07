@@ -67,6 +67,9 @@ def garage_send_scenario(scenario: str, attack_id: Optional[str] = None) -> Dict
         return garage_agent.send_scenario(scenario=scenario, attack_id=attack_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=503,
+                            detail="garage key missing: run `python -m protocol.keygen`") from exc
 
 
 @app.post("/naive/invoke", dependencies=[Depends(require_gateway)])

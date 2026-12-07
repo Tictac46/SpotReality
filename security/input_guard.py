@@ -59,11 +59,11 @@ from security.models import CONFIDENCE, FilterResult, Match, Severity
 Stage2 = Callable[[str, list[Match]], bool]
 
 MAX_DEPTH = 10            # payload nesting limit (Lev's schema caps the payload at 8 KB)
-FREE_TEXT_MIN_WORDS = 3
+FREE_TEXT_MIN_WORDS = 3   # a string with this many words counts as free text for stage 2
 log = logging.getLogger("spotreality.input_guard")
 # Never let a key (or part of one) reach a log: "sk-..." keys, and whatever a provider echoes
 # after "API key provided:" (OpenAI shows the first and last characters of a wrong key).
-_SECRET = re.compile(r"(sk-[A-Za-z0-9_\-]{6})[A-Za-z0-9_\-]+|(key provided: )\S+", re.IGNORECASE)   # a string with this many words counts as free text for stage 2
+_SECRET = re.compile(r"(sk-[A-Za-z0-9_\-]{6})[A-Za-z0-9_\-]+|(key provided: )\S+", re.IGNORECASE)
 
 
 @dataclass(slots=True)
