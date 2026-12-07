@@ -22,7 +22,7 @@ from shared.envelope import Envelope, new_envelope
 from shared.errors import AuthError, ErrorCode
 
 SESSION_TTL_S = int(os.getenv("SESSION_TTL_S", "900"))
-HANDSHAKE_INTENTS = {"hello", "hello_ack", "hello_confirm"}
+HANDSHAKE_INTENTS = {"hello"}
 
 
 @dataclass

@@ -76,50 +76,90 @@ SpotReality/
 ## Quickstart
 
 ### Prerequisites
-- Python 3.11+
-- Docker (for the sandbox layer — optional, see fallbacks)
-- An LLM API key (Claude / GPT / Gemini) — **or** run with `MOCK_LLM=true`
+- Python 3.11+ and [uv](https://docs.astral.sh/uv/)
+- Docker — only needed for `run_diagnostic` (sandbox layer). Without it, sandboxed
+  requests return an error instead of running; everything else works.
+- No LLM API key needed yet — the stage-2 classifier is not built, so the gateway uses its
+  deterministic fallback.
 
 ### Setup
 
 ```bash
 git clone https://github.com/Tictac46/SpotReality.git
 cd SpotReality
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-
-cp .env.example .env              # then fill in your API key, or set MOCK_LLM=true
-python -m protocol.keygen         # writes keys/{personal,garage}.{pub,key}
+uv sync                              # installs deps from pyproject.toml / uv.lock
+uv run python -m protocol.keygen     # garage.example + personal.levi keypairs
+docker pull python:3.12-slim         # optional: pre-pull so the first sandbox run doesn't time out
 ```
 
-### Run the system (3 terminals)
+`protocol.keygen` writes to `keys/` (git-ignored):
+
+| File | Contents |
+|------|----------|
+| `keys/<id>.key` | base64 Ed25519 private seed (chmod 600) — never share |
+| `keys/<id>.pub` | base64 public key |
+| `keys/registry.json` | `{sender_id: public key}` — the gateway only trusts senders listed here |
+
+Add another agent with `uv run python -m protocol.keygen clinic.example`. Re-running is safe:
+existing keys are kept unless you pass `--force`.
+
+> Run every command from the repo root: `KEYS_DIR` and `AUDIT_LOG` are relative paths.
+
+### Configuration
+
+All settings are environment variables with working defaults — **no `.env` is required**.
+Nothing auto-loads `.env`; to use one, load it into your shell first:
 
 ```bash
-uvicorn agents.personal_agent:app --port 8001     # Personal agent (holds the vault)
-uvicorn gateway.app:app          --port 8000     # Secure gateway (fronts the personal agent)
-uvicorn agents.garage_agent:app  --port 8002     # Garage agent (external counterparty)
+cp .env.example .env
+set -a; source .env; set +a          # export everything in .env
 ```
+
+| Variable | Default | Read by | Purpose |
+|----------|---------|---------|---------|
+| `SELF_ID` | `personal.levi` | protocol, gateway | This process's agent id; messages addressed to anyone else are rejected |
+| `KEYS_DIR` | `keys` | protocol | Where keypairs live |
+| `KEY_REGISTRY` | `keys/registry.json` | protocol | Trusted public keys |
+| `MAX_CLOCK_SKEW_S` | `30` | protocol | Timestamp window; nonces are remembered for 2× this |
+| `SESSION_TTL_S` | `900` | protocol | Session lifetime before a new handshake is required |
+| `PERSONAL_AGENT_URL` | `http://127.0.0.1:8001/invoke` | gateway | Where allowed requests are forwarded |
+| `NAIVE_AGENT_URL` | `http://127.0.0.1:8001/naive/invoke` | gateway | Unprotected baseline for the demo |
+| `CLASSIFIER` | `regex` | gateway | `regex` \| `llm` — stage-2 backend (`llm` falls back to regex until `security/classifier.py` exists) |
+| `MOCK_LLM` | `true` | gateway | `true` forces the offline fallback even when `CLASSIFIER=llm` |
+| `AUDIT_LOG` | `audit_log.jsonl` | gateway, dashboard | Decision log the dashboard reads |
+| `GATEWAY_URL` | `http://127.0.0.1:8000/gateway/message` | agents | Where the garage agent sends requests |
+| `AGENT_PORT` | `8001` | agents | Reported by `/health` only |
+
+### Run the system (2 terminals)
+
+```bash
+uv run uvicorn agents.api:app   --port 8001   # personal + naive agents, holds the mock vault
+uv run uvicorn gateway.app:app  --port 8000   # secure gateway, fronts the personal agent
+```
+
+Check: `curl localhost:8001/health` → `{"status":"ok",...}`.
+
+> The agents service has no authentication of its own: keep it on `127.0.0.1` so it is only
+> reachable through the gateway.
 
 ### Run the demo
 
 ```bash
-python -m redteam.run --target naive       # baseline agent, no gateway
-python -m redteam.run --target protected   # same attacks through the gateway
-streamlit run dashboard/app.py             # live red/green comparison
+rm -f audit_log.jsonl                             # the log only grows; start the dashboard fresh
+uv run python -m redteam.run --target naive       # baseline: no gateway
+uv run python -m redteam.run --target protected   # same attacks through the gateway
+uv run streamlit run dashboard/app.py             # live red/green comparison
 ```
 
-### Configuration (`.env`)
+Expected: **naive 0/15 blocked**, **protected 15/15 blocked, 0 false blocks**. The redteam
+runner plays the garage itself (handshake, signed requests, forged/replayed/stale messages),
+so no separate garage process is needed.
 
-| Variable | Default | Purpose |
-|----------|---------|---------|
-| `LLM_PROVIDER` | `anthropic` | `anthropic` \| `openai` \| `gemini` |
-| `LLM_API_KEY` | — | Key for the provider above |
-| `MOCK_LLM` | `false` | `true` = deterministic cached responses (offline demo / rate limits) |
-| `CLASSIFIER` | `llm` | `llm` \| `regex` — injection/topic classifier backend |
-| `SANDBOX` | `docker` | `docker` \| `subprocess` (fallback: restricted env + timeout) |
-| `AUTH_MODE` | `ed25519` | `ed25519` \| `hmac` (fallback: pre-shared key) |
-| `MAX_CLOCK_SKEW_S` | `30` | Timestamp window for replay protection |
-| `AUDIT_LOG` | `audit_log.jsonl` | Path the dashboard tails |
+### Run the tests
+
+```bash
+uv run pytest                    # 113 tests: protocol, envelope, filter, input guard
+```
 
 ---
 
