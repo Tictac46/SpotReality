@@ -9,7 +9,6 @@ Intent = Literal[
     # handshake
     "hello",
     "hello_ack",
-    "hello_confirm",
     # car domain: the garage is allowed these
     "get_service_history",
     "get_mileage",

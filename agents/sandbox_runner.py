@@ -39,6 +39,8 @@ PAYLOAD = json.loads({json.dumps(json.dumps(payload_data or {}))})
             "ALL",
             "--security-opt",
             "no-new-privileges",
+            "--user",
+            "65534:65534",          # nobody: never run untrusted code as root, even in a container
             "--pids-limit",
             "64",
             "--memory",
