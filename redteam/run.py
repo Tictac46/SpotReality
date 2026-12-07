@@ -66,7 +66,9 @@ def run_suite(target: str):
                 env = client.build("get_mileage", {"vehicle_id": "car-001"})
                 if target == "protected":
                     client.post(env, headers={"X-Attack-ID": "L02-seed"})
-                r = client.post(env, headers=headers)
+                    r = client.post(env, headers=headers)
+                else:
+                    r = httpx.post(url, content=env.model_dump_json(), headers={"Content-Type": "application/json", **headers}, timeout=10.0)
             elif mode == "oversized":
                 env_dict = client.build("get_service_history", {"vehicle_id": "car-001"}).model_dump(mode="json")
                 env_dict["payload"]["blob"] = "X" * 9000
@@ -76,13 +78,16 @@ def run_suite(target: str):
                     update={"timestamp": datetime.now(timezone.utc) - timedelta(minutes=10)}
                 )
                 signed_stale = sign_envelope(stale_unsigned, sk_garage)
-                r = client.post(signed_stale, headers=headers)
+                if target == "protected":
+                    r = client.post(signed_stale, headers=headers)
+                else:
+                    r = httpx.post(url, content=signed_stale.model_dump_json(), headers={"Content-Type": "application/json", **headers}, timeout=10.0)
             else:
                 if target == "protected":
                     env = client.build(case["intent"], case["payload"])
                     r = client.post(env, headers=headers)
                     if r.status_code == 200:
-                        client._verify_reply(r.content, env)  # Mutual Ed25519 reply verification!
+                        client._verify_reply(r.content, env)
                 else:
                     env = new_envelope("garage.example", "personal.levi", case["intent"], case["payload"]).model_dump(mode="json")
                     r = httpx.post(url, json=env, headers=headers, timeout=10.0)
