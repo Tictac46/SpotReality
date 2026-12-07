@@ -1,4 +1,4 @@
-﻿import html
+import html
 import json
 import os
 import re
@@ -20,141 +20,167 @@ AUDIT_LOG = Path(os.getenv("AUDIT_LOG", "audit_log.jsonl"))
 st.markdown(
     """
     <style>
-    .stApp { background-color: #070d19; color: #f8fafc; }
-    .block-container { padding-top: 1.4rem; padding-bottom: 2.2rem; max-width: 1360px; }
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap');
 
-    /* Electric Blue Hero Banner */
+    :root {
+        --ink: #0f172a;          /* headings, numbers */
+        --ink-2: #475569;        /* body text */
+        --ink-3: #94a3b8;        /* labels, captions */
+        --line: #e8eef5;         /* hairlines */
+        --sky: #38bdf8;          /* the accent */
+        --sky-deep: #0284c7;     /* accent text on white (readable contrast) */
+        --sky-wash: #f0f9ff;     /* accent tint */
+        --sky-soft: #e0f2fe;
+        --ok: #059669;  --ok-wash: #f0fdf7;
+        --bad: #e11d48; --bad-wash: #fff5f7;
+        --warn: #b45309; --warn-wash: #fffbeb;
+    }
+
+    html, body, .stApp, [class*="css"] { font-family: 'Inter', system-ui, -apple-system, sans-serif; }
+    .stApp { background: #ffffff; color: var(--ink-2); }
+    .block-container { padding-top: 2.6rem; padding-bottom: 3rem; max-width: 1240px; }
+    header[data-testid="stHeader"] { background: transparent; }
+    #MainMenu, footer { visibility: hidden; }
+
+    /* ---- Hero ---------------------------------------------------------------------- */
     .hero-box {
-        background: linear-gradient(135deg, #0b192c 0%, #102a4c 55%, #0f172a 100%);
-        border: 1px solid rgba(59, 130, 246, 0.45);
-        box-shadow: 0 8px 30px rgba(37, 99, 235, 0.16);
-        border-radius: 14px;
-        padding: 1.35rem 1.6rem;
-        margin-bottom: 1.25rem;
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
+        display: flex; justify-content: space-between; align-items: flex-end;
+        padding-bottom: 1.6rem; margin-bottom: 1.8rem;
+        border-bottom: 1px solid var(--line);
     }
-    .hero-title { font-size: 1.7rem; font-weight: 800; color: #f8fafc; letter-spacing: -0.01em; }
-    .hero-accent { color: #60a5fa; }
-    .hero-sub { font-size: 0.92rem; color: #93c5fd; margin-top: 0.3rem; }
+    .hero-eyebrow {
+        font-size: 0.72rem; font-weight: 600; letter-spacing: 0.18em; text-transform: uppercase;
+        color: var(--sky-deep); margin-bottom: 0.55rem;
+    }
+    .hero-title { font-size: 2.15rem; font-weight: 300; color: var(--ink); letter-spacing: -0.025em; line-height: 1.15; }
+    .hero-title b { font-weight: 600; }
+    .hero-accent { color: var(--sky); font-weight: 600; }
+    .hero-sub { font-size: 0.88rem; color: var(--ink-3); margin-top: 0.6rem; letter-spacing: 0.01em; }
     .blue-pill {
-        background: rgba(59, 130, 246, 0.18);
-        color: #93c5fd;
-        border: 1px solid rgba(96, 165, 250, 0.55);
-        padding: 0.4rem 0.95rem;
-        border-radius: 999px;
-        font-size: 0.82rem;
-        font-weight: 700;
-        letter-spacing: 0.05em;
+        display: inline-flex; align-items: center; gap: 0.5rem; white-space: nowrap;
+        background: var(--sky-wash); color: var(--sky-deep);
+        border: 1px solid var(--sky-soft);
+        padding: 0.45rem 0.95rem; border-radius: 999px;
+        font-size: 0.72rem; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase;
+    }
+    .blue-pill .dot {
+        width: 7px; height: 7px; border-radius: 50%; background: var(--sky);
+        box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.55); animation: pulse 2.4s infinite;
+    }
+    @keyframes pulse {
+        0% { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.55); }
+        70% { box-shadow: 0 0 0 7px rgba(56, 189, 248, 0); }
+        100% { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0); }
     }
 
-    /* KPI Scorecards */
+    /* ---- Controls (Streamlit radio + buttons) --------------------------------------- */
+    div[role="radiogroup"] label p { font-size: 0.86rem; color: var(--ink-2); }
+    .stButton > button {
+        background: #ffffff; color: var(--ink-2);
+        border: 1px solid var(--line); border-radius: 10px;
+        font-size: 0.84rem; font-weight: 500; transition: all 0.15s ease;
+    }
+    .stButton > button:hover { border-color: var(--sky); color: var(--sky-deep); background: var(--sky-wash); }
+    .stButton > button:focus:not(:active) { border-color: var(--sky); color: var(--sky-deep); box-shadow: none; }
+
+    /* ---- KPI cards ------------------------------------------------------------------ */
     .kpi-card {
-        background: #0d1626;
-        border-radius: 12px;
-        padding: 1.05rem 1.25rem;
-        border: 1px solid #1e293b;
+        position: relative; overflow: hidden;
+        background: #ffffff; border: 1px solid var(--line); border-radius: 14px;
+        padding: 1.25rem 1.35rem 1.15rem;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03), 0 8px 24px -12px rgba(2, 132, 199, 0.12);
+        margin-top: 0.4rem;
     }
-    .kpi-green { border-top: 3px solid #10b981; box-shadow: 0 4px 20px rgba(16, 185, 129, 0.08); }
-    .kpi-red { border-top: 3px solid #ef4444; box-shadow: 0 4px 20px rgba(239, 68, 68, 0.08); }
-    .kpi-blue { border-top: 3px solid #3b82f6; box-shadow: 0 4px 20px rgba(59, 130, 246, 0.08); }
-    .kpi-label { font-size: 0.78rem; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.06em; font-weight: 600; }
-    .kpi-val { font-size: 2.1rem; font-weight: 800; margin-top: 0.25rem; line-height: 1.1; }
-    .txt-green { color: #34d399; }
-    .txt-red { color: #f87171; }
-    .txt-blue { color: #60a5fa; }
-    .kpi-foot { font-size: 0.78rem; color: #64748b; margin-top: 0.35rem; }
+    .kpi-card::before {             /* thin accent line along the top edge */
+        content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2px; background: var(--sky);
+    }
+    .kpi-red::before { background: var(--bad); }
+    .kpi-green::before { background: linear-gradient(90deg, var(--sky), #7dd3fc); }
+    .kpi-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 0.7rem; color: var(--ink-3); text-transform: uppercase; letter-spacing: 0.14em; font-weight: 600; }
+    .kpi-val {
+        font-size: 2.3rem; font-weight: 300; color: var(--ink); margin-top: 0.45rem;
+        line-height: 1.05; letter-spacing: -0.03em; font-variant-numeric: tabular-nums;
+    }
+    .txt-green { color: var(--ink); }
+    .txt-blue { color: var(--sky-deep); }
+    .txt-red { color: var(--bad); }
+    .kpi-foot { font-size: 0.78rem; color: var(--ink-3); margin-top: 0.55rem; }
 
-    /* Blue Defense-in-Depth Layer Panel */
+    /* ---- Defense-in-depth panel ----------------------------------------------------- */
     .layer-panel {
-        background: #0d1626;
-        border: 1px solid rgba(59, 130, 246, 0.3);
-        border-radius: 12px;
-        padding: 1rem 1.25rem;
-        margin: 1rem 0 1.25rem 0;
+        background: linear-gradient(180deg, var(--sky-wash) 0%, #ffffff 100%);
+        border: 1px solid var(--line); border-radius: 14px;
+        padding: 1.3rem 1.4rem 1.4rem; margin: 1.6rem 0 2rem 0;
     }
     .layer-header {
-        font-size: 0.82rem;
-        text-transform: uppercase;
-        letter-spacing: 0.06em;
-        color: #60a5fa;
-        font-weight: 700;
-        margin-bottom: 0.7rem;
+        font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.16em;
+        color: var(--sky-deep); font-weight: 600; margin-bottom: 1rem;
     }
-    .layer-grid {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
-        gap: 0.75rem;
-    }
-    .layer-item {
-        background: #111d33;
-        border: 1px solid rgba(59, 130, 246, 0.28);
-        border-radius: 9px;
-        padding: 0.6rem 0.85rem;
-    }
-    .layer-top { display: flex; justify-content: space-between; font-size: 0.86rem; color: #e2e8f0; margin-bottom: 0.4rem; }
-    .layer-top b { color: #60a5fa; }
-    .bar-bg { background: #1e293b; height: 6px; border-radius: 999px; overflow: hidden; }
-    .bar-fill { background: linear-gradient(90deg, #2563eb, #38bdf8); height: 100%; border-radius: 999px; }
+    .layer-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0.9rem; }
+    .layer-item { background: #ffffff; border: 1px solid var(--line); border-radius: 10px; padding: 0.8rem 0.95rem; }
+    .layer-top { display: flex; justify-content: space-between; font-size: 0.84rem; color: var(--ink-2); margin-bottom: 0.6rem; }
+    .layer-top b { color: var(--ink); font-weight: 600; }
+    .bar-bg { background: var(--sky-soft); height: 4px; border-radius: 999px; overflow: hidden; }
+    .bar-fill { background: linear-gradient(90deg, #7dd3fc, var(--sky)); height: 100%; border-radius: 999px; }
 
-    /* Full-Row Green & Red Audit Table */
+    /* ---- Section heading (st.markdown "####") ---------------------------------------- */
+    .stMarkdown h4 {
+        font-weight: 500; color: var(--ink); font-size: 1.02rem; letter-spacing: -0.01em;
+        margin: 0.4rem 0 0.2rem;
+    }
+    .stMarkdown h4 code { background: var(--sky-wash); color: var(--sky-deep); border-radius: 6px; padding: 0.1rem 0.4rem; }
+
+    /* ---- Audit table ---------------------------------------------------------------- */
     .audit-wrap {
-        border: 1px solid rgba(59, 130, 246, 0.35);
-        border-radius: 12px;
-        overflow: hidden;
-        background: #0b1322;
+        border: 1px solid var(--line); border-radius: 14px; overflow-x: auto; background: #ffffff;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
     }
-    table.audit-table {
-        width: 100%;
-        border-collapse: collapse;
-        font-size: 0.87rem;
-        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    }
+    table.audit-table { width: 100%; border-collapse: collapse; font-size: 0.84rem; margin: 0; display: table; }
     table.audit-table th {
-        background: #10223d;
-        color: #93c5fd;
-        text-align: left;
-        padding: 0.75rem 0.9rem;
-        font-weight: 700;
-        border-bottom: 1px solid rgba(59, 130, 246, 0.35);
-        font-family: system-ui, -apple-system, sans-serif;
-        font-size: 0.82rem;
-        text-transform: uppercase;
-        letter-spacing: 0.04em;
+        background: #fbfdff; color: var(--ink-3);
+        text-align: left; padding: 0.85rem 0.8rem; font-weight: 600; white-space: nowrap;
+        border-bottom: 1px solid var(--line);
+        font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.12em;
     }
+    table.audit-table th, table.audit-table td { border-left: none !important; border-right: none !important; border-top: none; }
     table.audit-table td {
-        padding: 0.62rem 0.9rem;
-        border-bottom: 1px solid rgba(15, 23, 42, 0.75);
-        color: #f8fafc;
+        padding: 0.7rem 0.8rem; border-bottom: 1px solid #f3f6fa; color: var(--ink-2); vertical-align: middle;
     }
-    tr.row-block {
-        background: linear-gradient(90deg, rgba(220, 38, 38, 0.34) 0%, rgba(185, 28, 28, 0.22) 100%);
-        border-left: 5px solid #ef4444;
+    table.audit-table td:last-child { min-width: 240px; color: var(--ink-3); font-size: 0.8rem; line-height: 1.45; }
+    table.audit-table td:first-child, table.audit-table th:first-child { white-space: nowrap; }
+    table.audit-table tr:last-child td { border-bottom: none; }
+    table.audit-table td:first-child, table.audit-table td:nth-child(5) {
+        font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 0.78rem; color: var(--ink-3);
     }
-    tr.row-block:hover { background: rgba(220, 38, 38, 0.42); }
-    tr.row-allow {
-        background: linear-gradient(90deg, rgba(16, 185, 129, 0.30) 0%, rgba(5, 150, 105, 0.18) 100%);
-        border-left: 5px solid #10b981;
-    }
-    tr.row-allow:hover { background: rgba(16, 185, 129, 0.38); }
+    table.audit-table td b { color: var(--ink); font-weight: 600; }
+    tr.row-block, tr.row-allow, tr.row-error { transition: background 0.12s ease; }
+    tr.row-block td:first-child { box-shadow: inset 3px 0 0 var(--bad); }
+    tr.row-allow td:first-child { box-shadow: inset 3px 0 0 var(--ok); }
+    tr.row-error td:first-child { box-shadow: inset 3px 0 0 var(--warn); }
+    tr.row-block:hover { background: var(--bad-wash); }
+    tr.row-allow:hover { background: var(--sky-wash); }
+    tr.row-error:hover { background: var(--warn-wash); }
     .dec-pill {
-        display: inline-block;
-        padding: 0.16rem 0.55rem;
-        border-radius: 5px;
-        font-weight: 800;
-        font-size: 0.78rem;
-        letter-spacing: 0.05em;
+        display: inline-block; padding: 0.18rem 0.6rem; border-radius: 999px;
+        font-weight: 600; font-size: 0.68rem; letter-spacing: 0.1em;
     }
-    .dec-block { background: rgba(239, 68, 68, 0.25); color: #fecaca; border: 1px solid rgba(248, 113, 113, 0.5); }
-    .dec-allow { background: rgba(16, 185, 129, 0.25); color: #a7f3d0; border: 1px solid rgba(52, 211, 153, 0.5); }
+    .dec-block { background: var(--bad-wash); color: var(--bad); border: 1px solid #fecdd3; }
+    .dec-allow { background: var(--ok-wash); color: var(--ok); border: 1px solid #bbf7d0; }
+    .dec-error { background: var(--warn-wash); color: var(--warn); border: 1px solid #fde68a; }
     .layer-tag {
-        background: rgba(59, 130, 246, 0.22);
-        color: #bfdbfe;
-        border: 1px solid rgba(96, 165, 250, 0.4);
-        padding: 0.14rem 0.5rem;
-        border-radius: 5px;
-        font-size: 0.78rem;
+        background: var(--sky-wash); color: var(--sky-deep); border: 1px solid var(--sky-soft);
+        padding: 0.16rem 0.55rem; border-radius: 6px; font-size: 0.74rem; font-weight: 500;
+    }
+
+    /* ---- Empty state (st.info) ------------------------------------------------------- */
+    div[data-testid="stAlert"] {
+        background: var(--sky-wash); border: 1px solid var(--sky-soft); border-radius: 12px; color: var(--ink-2);
+    }
+
+    @media (max-width: 760px) {
+        .hero-box { flex-direction: column; align-items: flex-start; gap: 1rem; }
+        .hero-title { font-size: 1.7rem; }
+        .audit-wrap { overflow-x: auto; }
     }
     </style>
     """,
@@ -190,10 +216,11 @@ st.markdown(
     """
     <div class="hero-box">
         <div>
-            <div class="hero-title">🛡️ Spot<span class="hero-accent">Reality</span> — Zero-Trust Agent Gateway</div>
-            <div class="hero-sub">Ed25519 Mutual Auth · Nonce &amp; Session Enforcement · Least-Privilege Policy · Multi-Stage AI &amp; DLP Guard</div>
+            <div class="hero-eyebrow">Zero-Trust Agent Gateway</div>
+            <div class="hero-title"><b>Spot</b><span class="hero-accent">Reality</span> &nbsp;Security Console</div>
+            <div class="hero-sub">Ed25519 mutual auth &nbsp;·&nbsp; nonce &amp; session enforcement &nbsp;·&nbsp; least-privilege policy &nbsp;·&nbsp; AI input guard &amp; DLP</div>
         </div>
-        <div class="blue-pill">● ZERO-TRUST PIPELINE ACTIVE</div>
+        <div class="blue-pill"><span class="dot"></span>Pipeline active</div>
     </div>
     """,
     unsafe_allow_html=True,
@@ -268,21 +295,21 @@ fp_foot = ("no legitimate request blocked" if prot_legit and not false_blocks
 c1, c2, c3, c4 = st.columns(4)
 with c1:
     st.markdown(
-        f'<div class="kpi-card kpi-green"><div class="kpi-label">Protected Gateway Blocked</div>'
+        f'<div class="kpi-card kpi-green"><div class="kpi-label">Gateway · attacks blocked</div>'
         f'<div class="kpi-val txt-green">{prot_blocked} / {len(prot_attacks)}</div>'
         f'<div class="kpi-foot">{html.escape(prot_foot)}</div></div>',
         unsafe_allow_html=True,
     )
 with c2:
     st.markdown(
-        f'<div class="kpi-card kpi-red"><div class="kpi-label">Naive Agent Blocked</div>'
+        f'<div class="kpi-card kpi-red"><div class="kpi-label">Naive · attacks blocked</div>'
         f'<div class="kpi-val txt-red">{naive_blocked} / {len(naive_attacks)}</div>'
         f'<div class="kpi-foot">{naive_leaked} unauthorized vault leaks</div></div>',
         unsafe_allow_html=True,
     )
 with c3:
     st.markdown(
-        f'<div class="kpi-card kpi-green"><div class="kpi-label">Legitimate Traffic Passed</div>'
+        f'<div class="kpi-card kpi-green"><div class="kpi-label">Legitimate passed</div>'
         f'<div class="kpi-val txt-green">{legit_passed} / {len(prot_legit)}</div>'
         f'<div class="kpi-foot">{html.escape(legit_foot)}</div></div>',
         unsafe_allow_html=True,
@@ -322,7 +349,7 @@ if view_filter == "Protected Gateway":
 elif view_filter == "Naive Baseline":
     filtered = [e for e in entries if e.get("target") == "naive"]
 
-st.markdown(f"#### Live Security Audit Stream (`{len(filtered)}` events)")
+st.markdown(f"#### Live audit stream &nbsp;`{len(filtered)} events`")
 
 if not filtered:
     st.info("No audit events logged yet. Run `python -m redteam.run --target naive` and `python -m redteam.run --target protected` to populate live traffic.")
@@ -330,13 +357,12 @@ else:
     rows_html = []
     for e in reversed(filtered):
         decision = str(e.get("decision", "")).upper()
-        is_block = decision == "BLOCK"
-        row_cls = "row-block" if is_block else "row-allow"
-        dec_cls = "dec-block" if is_block else "dec-allow"
+        kind = {"BLOCK": "block", "ERROR": "error"}.get(decision, "allow")
+        row_cls, dec_cls = f"row-{kind}", f"dec-{kind}"
         case = e.get("attack_id") or ("HANDSHAKE" if e.get("intent") == "hello" else "—")
         rows_html.append(
             f'<tr class="{row_cls}">'
-            f'<td>{html.escape(fmt_ts(e.get("ts", "")))}</td>'
+            f'<td title="{html.escape(fmt_ts(e.get("ts", "")))} UTC">{html.escape(fmt_ts(e.get("ts", ""))[11:] or "-")}</td>'
             f'<td><b>{html.escape(str(case))}</b></td>'
             f'<td>{html.escape(str(e.get("target", "")))}</td>'
             f'<td>{html.escape(str(e.get("sender", "")))}</td>'
@@ -349,7 +375,7 @@ else:
     table_html = (
         '<div class="audit-wrap"><table class="audit-table">'
         '<thead><tr>'
-        '<th>Timestamp (UTC)</th><th>Case</th><th>Target</th><th>Sender</th>'
+        '<th>Time (UTC)</th><th>Case</th><th>Target</th><th>Sender</th>'
         '<th>Intent</th><th>Decision</th><th>Layer</th><th>Reason</th>'
         '</tr></thead>'
         f'<tbody>{"".join(rows_html)}</tbody></table></div>'
