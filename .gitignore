@@ -1,0 +1,7 @@
+.env
+keys/
+.venv/
+__pycache__/
+*.pyc
+audit_log.jsonl
+.streamlit/secrets.toml
