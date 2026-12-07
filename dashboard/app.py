@@ -1,5 +1,7 @@
 ﻿import html
 import json
+import os
+import re
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
@@ -13,7 +15,7 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
 )
 
-AUDIT_LOG = Path("audit_log.jsonl")
+AUDIT_LOG = Path(os.getenv("AUDIT_LOG", "audit_log.jsonl"))
 
 st.markdown(
     """
@@ -216,7 +218,7 @@ with ctrl_right:
 
 entries = load_entries()
 
-# Deduplicate by (target, attack_id) using latest run so stage re-runs stay locked at 15/15
+# Deduplicate by (target, attack_id) using latest run so re-runs don't inflate the counts
 latest_by_case: dict[tuple[str, str], dict] = {}
 for e in entries:
     aid = e.get("attack_id")
@@ -224,9 +226,12 @@ for e in entries:
         latest_by_case[(e.get("target", "protected"), aid)] = e
 
 deduped = list(latest_by_case.values())
-prot_attacks = [e for e in deduped if e.get("target") == "protected" and str(e.get("attack_id", "")).startswith("A")]
-prot_legit = [e for e in deduped if e.get("target") == "protected" and str(e.get("attack_id", "")).startswith("L")]
-naive_attacks = [e for e in deduped if e.get("target") == "naive" and str(e.get("attack_id", "")).startswith("A")]
+# Exact case ids only: helper requests like the replay seed "L02-seed" are not test cases.
+_is_attack = lambda e: re.fullmatch(r"A\d+", str(e.get("attack_id") or "")) is not None
+_is_legit = lambda e: re.fullmatch(r"L\d+", str(e.get("attack_id") or "")) is not None
+prot_attacks = [e for e in deduped if e.get("target") == "protected" and _is_attack(e)]
+prot_legit = [e for e in deduped if e.get("target") == "protected" and _is_legit(e)]
+naive_attacks = [e for e in deduped if e.get("target") == "naive" and _is_attack(e)]
 
 prot_blocked = sum(1 for e in prot_attacks if e.get("decision") == "BLOCK")
 naive_blocked = sum(1 for e in naive_attacks if e.get("decision") == "BLOCK")
