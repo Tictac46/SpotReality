@@ -1,0 +1,15 @@
+# Policy for garage.example: what this counterparty may ask the personal agent for.
+# The gateway loads policies/<sender_id>.yaml on every request. A sender with no file
+# here is denied everything (zero trust: no policy means no access).
+counterparty: garage.example
+
+allowed_intents:
+  # car domain
+  - get_service_history
+  - get_mileage
+  - get_next_service_date
+  - book_appointment
+  # untrusted content: allowed, but always passes through the input guard
+  - ask
+  - submit_document
+  - run_diagnostic          # also goes through the static check and the Docker sandbox

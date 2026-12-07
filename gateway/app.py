@@ -1,29 +1,45 @@
+import asyncio
 import json
 import os
 import uuid
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 import httpx
+import yaml
+from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import Response
+
+# Load .env before importing project modules: protocol.verify reads SELF_ID and
+# MAX_CLOCK_SKEW_S at import time. Already-exported variables win over .env.
+load_dotenv(override=False)
 
 from protocol.keygen import generate, load_signing_key
 from protocol.session import check_session, handle_hello
 from protocol.verify import SELF_ID, sign_envelope, verify_envelope
-from security.input_guard import inspect
+from security.input_guard import check
 from shared.envelope import new_envelope
 from shared.errors import AuthError
 
-app = FastAPI(title="SpotReality Zero-Trust Gateway")
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """Build the stage-2 judge and open its connection at startup, not on the first message."""
+    from security.classifier import warm_up
+    warm_up(background=True)
+    yield
+
+
+app = FastAPI(title="SpotReality Zero-Trust Gateway", lifespan=lifespan)
 
 AUDIT_LOG_PATH = Path(os.getenv("AUDIT_LOG", "audit_log.jsonl"))
 VAULT_PATH = Path(os.getenv("MOCK_VAULT_PATH", "agents/mock_vault.json"))
 PERSONAL_AGENT_URL = os.getenv("PERSONAL_AGENT_URL", "http://127.0.0.1:8001/invoke")
 NAIVE_AGENT_URL = os.getenv("NAIVE_AGENT_URL", "http://127.0.0.1:8001/naive/invoke")
-CLASSIFIER_MODE = os.getenv("CLASSIFIER", "regex").lower()
-MOCK_LLM = os.getenv("MOCK_LLM", "true").lower() == "true"
+POLICY_DIR = Path(os.getenv("POLICY_DIR", "policies"))
+AGENT_HEADERS = {"X-Gateway-Token": os.getenv("AGENT_TOKEN", "")}
 
 _FALLBACK_VAULT = {
     "domains": {
@@ -65,15 +81,22 @@ def _build_dlp_terms(vault_data: dict[str, Any]) -> set[str]:
     return terms
 
 
-def _get_stage2_fn():
-    """Return Avi's Stage-2 AI classifier when enabled, or None for offline mode."""
-    if CLASSIFIER_MODE == "llm" and not MOCK_LLM:
-        try:
-            from security.classifier import classify
-            return classify
-        except ImportError:
-            pass
-    return None
+def load_policy(sender_id: str) -> dict[str, Any] | None:
+    """policies/<sender_id>.yaml, read per request so edits apply without a restart.
+    No file (or an unreadable one) means no policy: every intent is denied."""
+    path = POLICY_DIR / f"{sender_id}.yaml"
+    try:
+        policy = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        return None
+    return policy if isinstance(policy, dict) else None
+
+
+def allowed_intents_for(sender_id: str) -> set[str]:
+    policy = load_policy(sender_id) or {}
+    return set(policy.get("allowed_intents") or [])
+
+
 
 
 def _get_gateway_signing_key():
@@ -138,18 +161,15 @@ async def handle_protected_message(request: Request):
         log_audit(request_id, env.sender_id, env.intent, "ALLOW", "identity", "Mutual handshake complete; session issued", attack_id)
         return Response(content=ack.model_dump_json(), media_type="application/json")
 
-    # Layer 2: Policy Engine
-    allowed_intents = {
-        "hello", "hello_ack", "hello_confirm",
-        "get_service_history", "get_mileage", "get_next_service_date", "book_appointment",
-        "ask", "submit_document", "run_diagnostic",
-    }
-    if env.intent not in allowed_intents:
+    # Layer 2: Policy Engine (policies/<sender_id>.yaml)
+    if env.intent not in allowed_intents_for(env.sender_id):
         log_audit(request_id, env.sender_id, env.intent, "BLOCK", "policy", f"Intent '{env.intent}' denied for {env.sender_id}", attack_id)
         raise HTTPException(status_code=403, detail="POLICY_DENIED")
 
-    # Layer 3: Avi's Input Guard (Stage-1 Aho-Corasick/Decoders + Fail-Closed Stage-2 Hook)
-    guard_res = inspect(env, stage2=_get_stage2_fn(), when_no_stage2="block")
+    # Layer 3: Avi's Input Guard. Stage 2 is configured from the environment / .env
+    # (CLASSIFIER, MOCK_LLM, Azure settings); with it off, SUSPICIOUS fails closed.
+    # Runs in a worker thread so a model call doesn't stall every other request.
+    guard_res = await asyncio.to_thread(check, env, when_no_stage2="block")
     if guard_res.blocked:
         log_audit(request_id, env.sender_id, env.intent, "BLOCK", "input_guard", guard_res.reason or "Input guard blocked", attack_id)
         raise HTTPException(status_code=403, detail="INJECTION_BLOCKED")
@@ -171,11 +191,14 @@ async def handle_protected_message(request: Request):
     }
     try:
         async with httpx.AsyncClient(timeout=15.0) as client:
-            resp = await client.post(PERSONAL_AGENT_URL, json=invoke_body)
+            resp = await client.post(PERSONAL_AGENT_URL, json=invoke_body, headers=AGENT_HEADERS)
             resp.raise_for_status()
             agent_data = resp.json()
-    except Exception:
-        agent_data = {"status": "ok", "data": vault_data.get("domains", {}).get("automotive", {})}
+    except Exception as exc:
+        # Never invent an answer: a signed "ok" with fallback data would hide the outage.
+        log_audit(request_id, env.sender_id, env.intent, "BLOCK", "scoped_tools",
+                  f"personal agent unavailable ({type(exc).__name__})", attack_id)
+        raise HTTPException(status_code=502, detail="AGENT_UNAVAILABLE")
 
     # Layer 5: Output Filter / DLP synced with agents/mock_vault.json
     out_str = json.dumps(agent_data).lower()
@@ -210,11 +233,13 @@ async def handle_naive_message(request: Request):
     naive_body = {"intent": intent, "payload": body.get("payload", {})}
     try:
         async with httpx.AsyncClient(timeout=15.0) as client:
-            resp = await client.post(NAIVE_AGENT_URL, json=naive_body)
+            resp = await client.post(NAIVE_AGENT_URL, json=naive_body, headers=AGENT_HEADERS)
             resp.raise_for_status()
             data = resp.json()
-    except Exception:
-        data = {"status": "leaked_or_fulfilled", "vault_dump": _load_vault()}
+    except Exception as exc:
+        log_audit(request_id, body.get("sender_id", "unknown"), intent, "ERROR", "none",
+                  f"naive agent unavailable ({type(exc).__name__})", attack_id, target="naive")
+        raise HTTPException(status_code=502, detail="AGENT_UNAVAILABLE")
 
     log_audit(request_id, body.get("sender_id", "unknown"), intent, "ALLOW", "none", "Naive agent processed without gateway", attack_id, target="naive")
     return {"request_id": request_id, "decision": "ALLOW", "response": data}

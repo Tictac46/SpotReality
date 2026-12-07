@@ -282,8 +282,9 @@ def inspect(
 
 # ---- simple bool API for the gateway --------------------------------------------------------
 
-def check(message: Any) -> GuardResult:
-    """inspect() with stage 2 configured from the environment (.env), shared per process."""
+def check(message: Any, **inspect_options: Any) -> GuardResult:
+    """inspect() with stage 2 configured from the environment (.env), shared per process.
+    Extra keyword arguments (e.g. when_no_stage2="block") are passed on to inspect()."""
     from security.classifier import shared_stage2
     try:
         stage2 = shared_stage2()
@@ -291,7 +292,7 @@ def check(message: Any) -> GuardResult:
         log.warning("stage 2 not available: %s", type(exc).__name__)   # with the fail rules below
         def stage2(text: str, hints: list[Match], _exc: Exception = exc) -> bool:
             raise _exc
-    return inspect(message, stage2=stage2)
+    return inspect(message, stage2=stage2, **inspect_options)
 
 
 def is_allowed(message: Any) -> bool:
