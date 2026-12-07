@@ -38,8 +38,13 @@ _lock = Lock()
 
 def issue_session(sender_id: str) -> str:
     token = secrets.token_urlsafe(32)
+    now = time.time()
     with _lock:
-        _sessions[token] = Session(sender_id, time.time() + SESSION_TTL_S)
+        # Drop expired sessions here too: otherwise one is only removed when its token is
+        # presented again, and repeated hellos would grow the store without bound.
+        for t in [t for t, s in _sessions.items() if s.expires_at < now]:
+            del _sessions[t]
+        _sessions[token] = Session(sender_id, now + SESSION_TTL_S)
     return token
 
 

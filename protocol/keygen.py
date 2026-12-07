@@ -29,8 +29,12 @@ def generate(agent_id: str, overwrite: bool = False) -> None:
     else:
         KEYS_DIR.mkdir(parents=True, exist_ok=True)
         sk = SigningKey.generate()
-        key_path.write_text(base64.b64encode(bytes(sk)).decode())
-        key_path.chmod(0o600)                                           # low-scale security solution
+        # Create the file as 0600 from the start: write-then-chmod leaves a window where
+        # the private key is readable with the default umask (usually 0644).
+        fd = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(base64.b64encode(bytes(sk)).decode())
+        key_path.chmod(0o600)                                           # also fixes an existing file's mode
         print(f"wrote  {key_path}")
 
     pub = base64.b64encode(bytes(sk.verify_key)).decode()

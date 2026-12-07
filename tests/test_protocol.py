@@ -171,3 +171,23 @@ def test_expired_session(monkeypatch):
     with pytest.raises(AuthError) as e:
         check_session(signed(session_token=token))
     assert e.value.code == ErrorCode.BAD_SESSION
+
+
+def test_expired_sessions_are_dropped_when_new_ones_are_issued(monkeypatch):
+    import protocol.session as session
+    old = issue_session(GARAGE)
+    monkeypatch.setattr(session.time, "time", lambda: 10**12)   # far past every expiry
+    issue_session(GARAGE)
+    assert old not in session._sessions
+
+
+def test_handshake_replies_cannot_skip_the_session_check():
+    for intent in ("hello_ack", "response"):
+        with pytest.raises(AuthError) as e:
+            check_session(signed(intent))
+        assert e.value.code is ErrorCode.BAD_SESSION
+
+
+def test_private_key_file_is_owner_only(tmp_path):
+    keygen.generate("clinic.example")
+    assert (tmp_path / "clinic.example.key").stat().st_mode & 0o777 == 0o600
