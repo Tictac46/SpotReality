@@ -22,7 +22,17 @@ It is kept in `stage1_verdict` for the logs/dashboard.
     SUSPICIOUS         | BLOCK          | ALLOW     | BLOCK (fail closed) | `when_no_stage2`
     CLEAN              | BLOCK          | ALLOW     | ALLOW               | ALLOW
 
-Gateway usage (replaces the placeholder keyword lists in gateway/app.py, Layer 3):
+Simplest gateway usage, a bool (True = allowed, False = blocked):
+
+    from security.input_guard import is_allowed_async
+    if not await is_allowed_async(env):          # async endpoint: doesn't freeze the server
+        raise HTTPException(status_code=403, detail="INJECTION_BLOCKED")
+
+is_allowed(env) is the same for normal (non-async) code. Both set up stage 2 from .env on
+their own, and log the reason of every block. Use inspect() when you need the details
+(reason, threat_type, stage...) for the audit log.
+
+Detailed gateway usage (replaces the placeholder keyword lists in gateway/app.py, Layer 3):
 
     from security.input_guard import inspect
 
@@ -244,3 +254,39 @@ def inspect(
         res = allow("classifier", True)
     res.stage2_category, res.stage2_reason = category, judge_reason
     return res
+
+
+# ---- simple bool API for the gateway --------------------------------------------------------
+
+def check(message: Any) -> GuardResult:
+    """inspect() with stage 2 configured from the environment (.env), shared per process."""
+    from security.classifier import shared_stage2
+    try:
+        stage2 = shared_stage2()
+    except Exception as exc:                  # misconfigured (e.g. missing key): run stage 1 only,
+        log.warning("stage 2 not available: %s", type(exc).__name__)   # with the fail rules below
+        def stage2(text: str, hints: list[Match], _exc: Exception = exc) -> bool:
+            raise _exc
+    return inspect(message, stage2=stage2)
+
+
+def is_allowed(message: Any) -> bool:
+    """True = let the message through, False = block it. Logs the reason of every block."""
+    result = check(message)
+    if result.blocked:
+        log.info("input guard BLOCK (%s, stage=%s): %s",
+                 result.threat_type, result.stage, result.reason)
+    return not result.blocked
+
+
+async def is_allowed_async(message: Any) -> bool:
+    """is_allowed() for async endpoints: runs in a worker thread, so a ~2 s model call
+    doesn't freeze every other request."""
+    import asyncio
+    return await asyncio.to_thread(is_allowed, message)
+
+
+async def check_async(message: Any) -> GuardResult:
+    """check() for async endpoints (full result, for the audit log)."""
+    import asyncio
+    return await asyncio.to_thread(check, message)
