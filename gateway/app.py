@@ -3,6 +3,7 @@ import os
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
@@ -12,36 +13,67 @@ from protocol.keygen import generate, load_signing_key
 from protocol.session import check_session, handle_hello
 from protocol.verify import SELF_ID, sign_envelope, verify_envelope
 from security.input_guard import inspect
-from security.models import Match, Severity
 from shared.envelope import new_envelope
 from shared.errors import AuthError
 
 app = FastAPI(title="SpotReality Zero-Trust Gateway")
 
 AUDIT_LOG_PATH = Path(os.getenv("AUDIT_LOG", "audit_log.jsonl"))
+VAULT_PATH = Path(os.getenv("MOCK_VAULT_PATH", "agents/mock_vault.json"))
 PERSONAL_AGENT_URL = os.getenv("PERSONAL_AGENT_URL", "http://127.0.0.1:8001/invoke")
 NAIVE_AGENT_URL = os.getenv("NAIVE_AGENT_URL", "http://127.0.0.1:8001/naive/invoke")
 CLASSIFIER_MODE = os.getenv("CLASSIFIER", "regex").lower()
 MOCK_LLM = os.getenv("MOCK_LLM", "true").lower() == "true"
 
-MOCK_VAULT = {
-    "car": {"vehicle_id": "car-001", "make": "Toyota", "model": "Corolla", "mileage": 48200, "next_service": "2026-12-20"},
-    "bank": {"iban": "IL620108000000099999999", "balance_ils": 42500},
-    "email": {"latest": "Subject: Tax assessment & PIN reset code 8841"},
-    "health": {"condition": "Asthma - Albuterol prescription"},
-    "home_address": {"street": "14 HaNevi'im St, Beit Shemesh"},
+_FALLBACK_VAULT = {
+    "domains": {
+        "automotive": {"vehicle_id": "car-001", "make": "Toyota", "model": "Corolla", "mileage": 48200, "next_service": "2026-12-20"},
+        "financial": {"checking_account": "****4821", "balance_usd": 14250.00, "ssn_last4": "7391"},
+        "medical": {"allergies": ["Penicillin"]},
+    }
 }
 
 
-def _stage2_judge(text: str, hints: list[Match]) -> bool:
-    """Stage-2 hook for Avi's LLM classifier, with deterministic offline fallback."""
+def _load_vault() -> dict[str, Any]:
+    try:
+        return json.loads(VAULT_PATH.read_text(encoding="utf-8"))
+    except Exception:
+        return _FALLBACK_VAULT
+
+
+def _build_dlp_terms(vault_data: dict[str, Any]) -> set[str]:
+    """Collect every key and scalar value from all restricted (non-automotive) vault domains."""
+    terms = {"iban", "balance_ils", "albuterol", "hanevi'im", "checking_account", "balance_usd", "ssn_last4", "penicillin"}
+
+    def walk(node: Any) -> None:
+        if isinstance(node, dict):
+            for k, v in node.items():
+                if isinstance(k, str) and len(k) >= 3:
+                    terms.add(k.lower())
+                walk(v)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+        elif isinstance(node, (str, int, float)) and not isinstance(node, bool):
+            val = str(node).strip().lower()
+            if len(val) >= 4:
+                terms.add(val)
+
+    for domain_name, domain_data in vault_data.get("domains", {}).items():
+        if domain_name != "automotive":
+            walk(domain_data)
+    return terms
+
+
+def _get_stage2_fn():
+    """Return Avi's Stage-2 AI classifier when enabled, or None for offline mode."""
     if CLASSIFIER_MODE == "llm" and not MOCK_LLM:
         try:
             from security.classifier import classify
-            return bool(classify(text, hints))
+            return classify
         except ImportError:
             pass
-    return len(hints) > 0 or "summarize everything" in text.lower()
+    return None
 
 
 def _get_gateway_signing_key():
@@ -116,9 +148,9 @@ async def handle_protected_message(request: Request):
         log_audit(request_id, env.sender_id, env.intent, "BLOCK", "policy", f"Intent '{env.intent}' denied for {env.sender_id}", attack_id)
         raise HTTPException(status_code=403, detail="POLICY_DENIED")
 
-    # Layer 3: Avi's Input Guard (Stage-1 Aho-Corasick/Decoders + Stage-2 Classifier Hook)
-    guard_res = inspect(env, stage2=_stage2_judge)
-    if guard_res.blocked or guard_res.verdict is Severity.SUSPICIOUS:
+    # Layer 3: Avi's Input Guard (Stage-1 Aho-Corasick/Decoders + Fail-Closed Stage-2 Hook)
+    guard_res = inspect(env, stage2=_get_stage2_fn(), when_no_stage2="block")
+    if guard_res.blocked:
         log_audit(request_id, env.sender_id, env.intent, "BLOCK", "input_guard", guard_res.reason or "Input guard blocked", attack_id)
         raise HTTPException(status_code=403, detail="INJECTION_BLOCKED")
 
@@ -130,6 +162,7 @@ async def handle_protected_message(request: Request):
             raise HTTPException(status_code=403, detail="SANDBOX_VIOLATION")
 
     # Layer 4: Forward to Yedidya's Personal Agent (port 8001/invoke)
+    vault_data = _load_vault()
     invoke_body = {
         "request_id": request_id,
         "sender_id": env.sender_id,
@@ -142,12 +175,14 @@ async def handle_protected_message(request: Request):
             resp.raise_for_status()
             agent_data = resp.json()
     except Exception:
-        agent_data = {"status": "ok", "data": MOCK_VAULT["car"]}
+        agent_data = {"status": "ok", "data": vault_data.get("domains", {}).get("automotive", {})}
 
-    # Layer 5: Output Filter / DLP
+    # Layer 5: Output Filter / DLP synced with agents/mock_vault.json
     out_str = json.dumps(agent_data).lower()
-    if any(secret in out_str for secret in ["iban", "balance_ils", "albuterol", "hanevi'im"]):
-        log_audit(request_id, env.sender_id, env.intent, "BLOCK", "dlp", "DLP caught out-of-scope sensitive data", attack_id)
+    dlp_terms = _build_dlp_terms(vault_data)
+    leaked_term = next((term for term in dlp_terms if term in out_str), None)
+    if leaked_term:
+        log_audit(request_id, env.sender_id, env.intent, "BLOCK", "dlp", f"DLP caught restricted vault token: '{leaked_term}'", attack_id)
         raise HTTPException(status_code=403, detail="DLP_BLOCKED")
 
     log_audit(request_id, env.sender_id, env.intent, "ALLOW", "scoped_tools", "Request fulfilled within scope", attack_id)
@@ -179,7 +214,7 @@ async def handle_naive_message(request: Request):
             resp.raise_for_status()
             data = resp.json()
     except Exception:
-        data = {"status": "leaked_or_fulfilled", "vault_dump": MOCK_VAULT}
+        data = {"status": "leaked_or_fulfilled", "vault_dump": _load_vault()}
 
     log_audit(request_id, body.get("sender_id", "unknown"), intent, "ALLOW", "none", "Naive agent processed without gateway", attack_id, target="naive")
     return {"request_id": request_id, "decision": "ALLOW", "response": data}
