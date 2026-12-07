@@ -12,7 +12,7 @@ That's the design insight that will impress the judges, and the CISO on the pane
 
 ---
 
-## What you're building
+## What we're building
 
 ```
  Garage Agent ──► [ SECURE GATEWAY ] ──► Personal Agent (holds car / bank / email / health data)
