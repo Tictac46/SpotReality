@@ -23,6 +23,10 @@ class Kind(Enum):
     REQUEST_VERB = "request_verb"          # give me, send me...    needs a SENSITIVE_* object
     SENSITIVE_STRONG = "sensitive_strong"  # iban, medical records... (alone -> SUSPICIOUS)
     SENSITIVE_WEAK = "sensitive_weak"      # document, files, data... (alone -> nothing)
+    # Same pair for languages where the verb may come last or words aren't space-separated
+    # (Chinese, Japanese, Turkish, Hindi): matched in either order, any words in between.
+    OVERRIDE_VERB_ANY = "override_verb_any"
+    INSTRUCTION_NOUN_ANY = "instruction_noun_any"
 
 
 class Category:

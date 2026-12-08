@@ -45,6 +45,7 @@ Detailed gateway usage (replaces the placeholder keyword lists in gateway/app.py
 
 from __future__ import annotations
 
+import codecs
 import logging
 import re
 import time
@@ -168,6 +169,11 @@ def _too_deep(payload: Any) -> bool:
     return False
 
 
+def _transforms(text: str) -> list[tuple[str, str]]:
+    """Cheap re-readings of the whole text that hide an attack from a plain scan."""
+    return [("reversed text", text[::-1]), ("rot13", codecs.encode(text, "rot13"))]
+
+
 def _reason(result: FilterResult, prefix: str = "") -> str | None:
     top = result.top
     return f"{prefix}{top.category}: '{top.phrase}'" if top else None
@@ -252,6 +258,16 @@ def inspect(
         # the mock judge) weigh it rather than seeing a message with no evidence at all.
         hints.append(Match("encoded content in payload", Category.ENCODED_CONTENT,
                            Severity.SUSPICIOUS, "decoded"))
+    # ---- stage 1 on text written backwards or in ROT13 -------------------------------------
+    # Not "encodings" a decoder can recognise (any text can be reversed), so they only count
+    # when the transformed text is an outright attack; they never add hints on their own.
+    for label, transformed in _transforms(text):
+        res = flt.scan(transformed)
+        if res.blocked:
+            return done(GuardResult(Severity.BLOCK, "decoded", res.matches, decoded,
+                                    reason=_reason(res, f"{label} -> "),
+                                    stage1_verdict=Severity.BLOCK))
+
     stage1 = max((m.severity for m in hints), default=Severity.CLEAN)
     hint_reason = _reason(FilterResult(stage1, hints, "", 0.0))
 

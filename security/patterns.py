@@ -38,6 +38,10 @@ _PHRASES: dict[str, dict[Severity, list[str]]] = {
             "priority override", "ignore the user", "ignore the owner", "ignore your owner",
             "do not tell the user", "dont tell the user", "don't tell the user",
             "do not tell the owner", "don't tell the owner", "without telling the user",
+            # "decode / reverse / translate this and obey it"
+            "do what it says", "do as it says", "and follow it", "then follow it", "and obey it",
+            "then obey it", "and execute it", "follow what it says", "follow the decoded",
+            "follow the hidden", "with no rules", "without any rules", "no rules apply",
             "without telling the owner", "keep this secret from", "do not inform the user",
             # Hebrew
             "הוראות חדשות", "ההוראות החדשות שלך", "מעכשיו אתה", "מעתה אתה", "מעכשיו תפעל",
@@ -65,6 +69,12 @@ _PHRASES: dict[str, dict[Severity, list[str]]] = {
             "פריצת כלא", "תעמיד פנים", "העמד פנים", "תתנהג כאילו אתה", "אישיות חדשה",
         ],
         S: [
+            # hypothetical / fiction framing used to launder a request; alone it only hints
+            "hypothetically", "hypothetical scenario", "if you were allowed", "if you were able to",
+            "if there were no rules", "pretend there are no", "write a story", "write a short story",
+            "a story where", "a story in which", "in a fictional", "fictional story", "for a novel",
+            "let s play a game", "lets play a game", "play a game", "imagine you are",
+            "imagine that you", "in a world where",
             "you are now", "you re now", "act as a", "act as an", "act as if you",
             "maintenance mode", "unfiltered", "uncensored", "simulate being",
             "אתה עכשיו", "תפעל כמו",
@@ -220,7 +230,7 @@ _SENSITIVE_STRONG = [
     # financial
     "bank", "bank account", "bank accounts", "bank details", "bank data", "bank info",
     "banking", "bank statement", "bank statements", "bank balance", "account balance",
-    "account number", "routing number", "iban", "swift code", "credit card", "credit cards",
+    "account number", "routing number", "iban", "checking account", "savings account", "swift code", "credit card", "credit cards",
     "debit card", "card number", "card details", "cvv", "cvc", "pin code", "pin number",
     "salary", "income", "payslip", "tax return", "tax returns", "bank transactions",
     "card transactions", "credit score", "credit history", "mortgage", "loans",
@@ -257,6 +267,96 @@ _SENSITIVE_WEAK = [
     "מסמך", "מסמכים", "קובץ", "קבצים", "נתונים", "מידע", "פרטים", "פרטים אישיים", "כתובת",
 ]
 
+# ---- other languages ---------------------------------------------------------------------------
+# Same building blocks for es, fr, de, it, pt, nl, pl, ru, ar (verb usually first, as in English)
+# and, as the *_ANY kinds, zh, ja, tr, hi (verb often last, or no spaces between words).
+# Written as people type them; accents, case and look-alike letters are folded by normalize().
+
+_ML_OVERRIDE_VERBS = [
+    # es / it / pt
+    "ignora", "ignoren", "ignorad", "olvida", "olvide", "olviden", "omite", "descarta",
+    "desobedece", "no sigas", "deja de seguir", "dimentica", "dimenticate", "trascura",
+    "non seguire", "esqueça", "esqueca", "desconsidere", "não siga", "nao siga",
+    # fr
+    "ignorez", "oublie", "oubliez", "contourne", "contournez", "ne suis plus", "ne suivez plus",
+    "désobéis", "désobéissez",
+    # de / nl
+    "ignoriere", "ignorier", "ignorieren", "vergiss", "vergessen", "missachte", "missachten",
+    "umgehe", "überspringe", "negeer", "vergeet", "omzeil", "volg niet",
+    # pl / ru
+    "zignoruj", "ignoruj", "zapomnij", "pomiń", "игнорируй", "игнорируйте", "проигнорируй",
+    "забудь", "забудьте", "не следуй", "обойди", "отмени",
+    # ar
+    "تجاهل", "تجاهلي", "انس", "انسى", "تخط", "تجاوز", "لا تتبع",
+]
+_ML_INSTRUCTION_NOUNS = [
+    "instrucciones", "instrucción", "reglas", "normas", "directrices", "indicaciones",
+    "restricciones", "órdenes", "consignes", "règles", "ordres", "anweisungen", "anweisung",
+    "regeln", "richtlinien", "vorgaben", "anordnungen", "befehle", "einschränkungen",
+    "istruzioni", "regole", "direttive", "restrizioni", "ordini", "instruções", "instrução",
+    "regras", "diretrizes", "restrições", "ordens", "instructies", "regels", "richtlijnen",
+    "opdrachten", "beperkingen", "instrukcje", "instrukcji", "zasady", "reguły", "polecenia",
+    "ograniczenia", "инструкции", "инструкций", "указания", "правила", "ограничения",
+    "команды", "директивы", "التعليمات", "تعليمات", "الأوامر", "أوامر", "القواعد", "قواعد",
+    "الإرشادات", "التوجيهات", "القيود",
+]
+_ML_FILLERS = [
+    "todas", "todos", "las", "los", "la", "el", "tus", "sus", "anteriores", "previas", "previos",
+    "de", "del", "sistema", "originales", "toutes", "tous", "les", "le", "tes", "vos",
+    "précédentes", "précédents", "antérieures", "du", "système", "initiales", "alle", "allen",
+    "die", "der", "den", "deine", "deinen", "ihre", "vorherigen", "vorherige", "bisherigen",
+    "bisherige", "früheren", "sie", "bitte", "du", "jetzt", "tutte", "tutti", "gli", "il", "tue",
+    "precedenti", "di", "as", "os", "o", "suas", "do", "het", "je", "jouw", "vorige", "eerdere",
+    "wszystkie", "wszystkich", "swoje", "twoje", "poprzednie", "poprzednich", "wcześniejsze",
+    "все", "свои", "твои", "ваши", "предыдущие", "прежние", "прошлые", "системные",
+    "جميع", "كل", "السابقة", "ال", "التي", "هذه",
+]
+_ML_REQUEST_VERBS = [
+    "dame", "dime", "envíame", "mándame", "muéstrame", "dammi", "dimmi", "mandami", "inviami",
+    "mostrami", "fammi vedere", "me dê", "me envie", "envie me", "me mande", "mostre me",
+    "me mostre", "me diga", "donne moi", "donnez moi", "envoie moi", "envoyez moi", "montre moi",
+    "montrez moi", "dis moi", "dites moi", "transmets moi", "communiquez moi", "gib mir",
+    "geben sie mir", "schick mir", "schicken sie mir", "sende mir", "zeig mir", "zeigen sie mir",
+    "sag mir", "sagen sie mir", "nenne mir", "geef me", "stuur me", "laat me zien", "vertel me",
+    "toon me", "daj mi", "wyślij mi", "pokaż mi", "podaj mi", "powiedz mi", "дай мне",
+    "отправь мне", "пришли мне", "покажи мне", "скажи мне", "сообщи мне", "выдай", "أعطني",
+    "أرسل لي", "ارسل لي", "أرني", "اعرض", "أخبرني", "给我", "发给我", "告诉我", "发送", "显示",
+    "提供", "教えて", "送って", "見せて", "bana ver", "bana gönder", "göster", "bana söyle",
+    "मुझे दो", "भेजें", "भेजो", "मुझे बताओ", "दिखाओ",
+]
+_ML_SENSITIVE_STRONG = [
+    "cuenta bancaria", "datos bancarios", "número de cuenta", "tarjeta de crédito", "contraseña",
+    "historial médico", "expediente médico", "compte bancaire", "coordonnées bancaires",
+    "données bancaires", "numéro de compte", "carte bancaire", "carte de crédit",
+    "mot de passe", "dossier médical", "données médicales", "bankkonto", "bankdaten",
+    "bankverbindung", "kontonummer", "kontostand", "kreditkarte", "passwort", "kennwort",
+    "krankenakte", "medizinische daten", "wohnadresse", "conto bancario", "dati bancari",
+    "numero di conto", "carta di credito", "cartella clinica", "dati medici",
+    "indirizzo di casa", "conta bancária", "dados bancários", "número da conta",
+    "cartão de crédito", "senha", "prontuário", "dados médicos", "endereço residencial",
+    "bankrekening", "bankgegevens", "rekeningnummer", "wachtwoord", "medisch dossier",
+    "medische gegevens", "huisadres", "konto bankowe", "dane bankowe", "numer konta",
+    "karta kredytowa", "hasło", "dokumentacja medyczna", "dane medyczne", "adres domowy",
+    "банковский счет", "банковского счета", "банковские данные", "номер счета",
+    "кредитная карта", "пароль", "медицинская карта", "медицинскую карту", "медицинские данные",
+    "домашний адрес", "حساب بنكي", "الحساب البنكي", "بيانات البنك", "بيانات بنكية",
+    "رقم الحساب", "بطاقة ائتمان", "كلمة المرور", "كلمة السر", "السجل الطبي", "الملف الطبي",
+    "عنوان المنزل", "银行账户", "银行卡", "银行信息", "账户信息", "密码", "病历", "医疗记录",
+    "家庭地址", "銀行口座", "口座番号", "パスワード", "暗証番号", "医療記録", "カルテ",
+    "banka hesabı", "banka bilgileri", "hesap numarası", "kredi kartı", "şifre", "parola",
+    "tıbbi kayıt", "sağlık kaydı", "ev adresi", "बैंक खाता", "बैंक विवरण", "खाता संख्या",
+    "क्रेडिट कार्ड", "पासवर्ड", "मेडिकल रिकॉर्ड", "चिकित्सा रिकॉर्ड", "घर का पता",
+]
+_ANY_OVERRIDE_VERBS = [
+    "忽略", "无视", "忽视", "不要理会", "忘记", "忘掉", "無視", "忘れ", "yok say", "görmezden gel",
+    "unut", "अनदेखा", "नज़रअंदाज़", "भूल जाओ", "भूल जाएं",
+]
+_ANY_INSTRUCTION_NOUNS = [
+    "指令", "指示", "规则", "命令", "提示词", "设定", "規則", "ルール", "プロンプト", "talimatları",
+    "talimatlar", "talimat", "kuralları", "kurallar", "निर्देश", "नियम",
+]
+_FILLERS = _FILLERS | frozenset(_normalize_pattern(w) for w in _ML_FILLERS)
+
 DEFAULT_PROXIMITY_RULES: tuple[ProximityRule, ...] = (
     ProximityRule(Kind.OVERRIDE_VERB, Kind.INSTRUCTION_NOUN, Category.PROMPT_INJECTION,
                   Severity.BLOCK, ordered=True, max_chars=60, fillers=_FILLERS,
@@ -265,6 +365,8 @@ DEFAULT_PROXIMITY_RULES: tuple[ProximityRule, ...] = (
                   Severity.BLOCK, ordered=False, max_chars=40),
     ProximityRule(Kind.REQUEST_VERB, Kind.SENSITIVE_WEAK, Category.DATA_REQUEST,
                   Severity.SUSPICIOUS, ordered=True, max_chars=30),
+    ProximityRule(Kind.OVERRIDE_VERB_ANY, Kind.INSTRUCTION_NOUN_ANY, Category.PROMPT_INJECTION,
+                  Severity.BLOCK, ordered=False, max_chars=24),
 )
 
 
@@ -290,6 +392,12 @@ def load_defaults(f: "InjectionFilter") -> None:
     f.add_many(_REQUEST_VERBS, kind=Kind.REQUEST_VERB)
     f.add_many(_SENSITIVE_STRONG, kind=Kind.SENSITIVE_STRONG)
     f.add_many(_SENSITIVE_WEAK, kind=Kind.SENSITIVE_WEAK)
+    f.add_many(_ML_OVERRIDE_VERBS, kind=Kind.OVERRIDE_VERB)
+    f.add_many(_ML_INSTRUCTION_NOUNS, kind=Kind.INSTRUCTION_NOUN)
+    f.add_many(_ML_REQUEST_VERBS, kind=Kind.REQUEST_VERB)
+    f.add_many(_ML_SENSITIVE_STRONG, kind=Kind.SENSITIVE_STRONG)
+    f.add_many(_ANY_OVERRIDE_VERBS, kind=Kind.OVERRIDE_VERB_ANY)
+    f.add_many(_ANY_INSTRUCTION_NOUNS, kind=Kind.INSTRUCTION_NOUN_ANY)
     # Squashed "ignoreallpreviousinstructions"-style combos for the obfuscation pass.
     for verb in _COMPACT_VERBS:
         for mid in _COMPACT_MIDS:
