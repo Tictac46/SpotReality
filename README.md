@@ -1,4 +1,4 @@
-# SpotReality — Zero-Trust Gateway for Agent-to-Agent Communication
+# Team Talos — Zero-Trust Gateway for Agent-to-Agent Communication
 
 **GreatMinds #11 Hackathon · JCT Lev Campus · 7–9 Dec 2026**
 **Challenge:** Secure communication and modular permissions between AI agents
@@ -14,7 +14,7 @@
 Your personal AI agent knows your bank account, email and medical history. You ask it to book a
 car service. **What stops the garage's agent from asking for everything else?**
 
-Prompts are not a security boundary. SpotReality puts a **deterministic gateway** between the two
+Prompts are not a security boundary. Talos puts a **deterministic gateway** between the two
 agents that:
 
 1. verifies **who** is talking (Ed25519 signatures, nonce + timestamp replay protection),

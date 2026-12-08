@@ -37,7 +37,7 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="SpotReality Zero-Trust Gateway", lifespan=lifespan)
+app = FastAPI(title="Talos Zero-Trust Gateway", lifespan=lifespan)
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 AUDIT_LOG_PATH = Path(os.getenv("AUDIT_LOG", "audit_log.jsonl"))
@@ -55,7 +55,7 @@ AUDIT_MAX_BYTES = int(os.getenv("AUDIT_MAX_BYTES", str(10 * 1024 * 1024)))   # t
 # trusting the X-Attack-ID header that labels requests for the dashboard.
 DEMO_MODE = os.getenv("DEMO_MODE", "0").strip().lower() in ("1", "true", "yes", "on")
 if DEMO_MODE:
-    logging.getLogger("spotreality.gateway").warning(
+    logging.getLogger("talos.gateway").warning(
         "DEMO_MODE is on: /naive/message serves the whole vault without checks. Demo use only.")
 _ATTACK_ID = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 

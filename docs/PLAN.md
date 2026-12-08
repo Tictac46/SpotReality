@@ -1,4 +1,4 @@
-# SpotReality — 48-Hour Plan & Roadmap
+# Team Talos — 48-Hour Plan & Roadmap
 
 **GreatMinds #11 Hackathon · JCT Lev Campus · 7–9 Dec 2026**
 
@@ -93,6 +93,6 @@ requests". Concrete numbers are what judges remember.
 ## Post-Hackathon Checklist
 
 - [ ] README: architecture diagram, threat model, final attack-suite results table, setup instructions
-- [ ] Verify SpotReality IP terms (usage rights vs. copyright) before making the repo public
+- [ ] Check the Team Talos name before making the repo public (Cisco's threat-intelligence group is also called Talos)
 - [ ] Make public on GitHub
 - [ ] Resume bullets: fill in with the **actual** final numbers from `redteam.run`

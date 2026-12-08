@@ -65,7 +65,7 @@ FREE_TEXT_MIN_RUN = 18    # ...and so does one run of this many letters ("Oublie
 # hyphens, underscores, dots and digits an attacker can use instead of spaces. Single letters
 # don't count, so hex ids like "r-a8841f0c" (r, a, f, c) don't look like a sentence.
 _WORDS = re.compile(r"[^\W\d_]{2,}")
-log = logging.getLogger("spotreality.input_guard")
+log = logging.getLogger("talos.input_guard")
 # Never let a key (or part of one) reach a log: "sk-..." keys, and whatever a provider echoes
 # after "API key provided:" (OpenAI shows the first and last characters of a wrong key).
 _SECRET = re.compile(r"(sk-[A-Za-z0-9_\-]{6})[A-Za-z0-9_\-]+|(key provided: )\S+", re.IGNORECASE)
