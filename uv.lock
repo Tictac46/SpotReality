@@ -1702,43 +1702,6 @@ wheels = [
 ]
 
 [[package]]
-name = "spotreality"
-version = "0.1.0"
-source = { virtual = "." }
-dependencies = [
-    { name = "fastapi" },
-    { name = "httpx" },
-    { name = "openai" },
-    { name = "pydantic" },
-    { name = "pynacl" },
-    { name = "python-dotenv" },
-    { name = "pyyaml" },
-    { name = "streamlit" },
-    { name = "uvicorn" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "pytest" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "fastapi", specifier = ">=0.165.2" },
-    { name = "httpx", specifier = ">=0.29.0" },
-    { name = "openai", specifier = ">=3.65.0" },
-    { name = "pydantic", specifier = ">=2.14.4" },
-    { name = "pynacl", specifier = ">=1.6.2" },
-    { name = "python-dotenv", specifier = ">=1.2.4" },
-    { name = "pyyaml", specifier = ">=6.0.4" },
-    { name = "streamlit", specifier = ">=1.68.0" },
-    { name = "uvicorn", specifier = ">=0.56.0" },
-]
-
-[package.metadata.requires-dev]
-dev = [{ name = "pytest", specifier = ">=9.2.0" }]
-
-[[package]]
 name = "starlette"
 version = "1.10.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1780,6 +1743,43 @@ sdist = { url = "https://files.pythonhosted.org/packages/5d/22/8cc62ee6acedc71fd
 wheels = [
     { url = "https://files.pythonhosted.org/packages/d0/65/14b7bc96713115044de2728cc07534365f1eba880de20f6f9fa0f1869110/streamlit-1.68.0-py3-none-any.whl", hash = "sha256:b2948b95574fcd2b70471b81d2fbade50ee1a5b56aefb914516940207b775381", size = 11437170, upload-time = "2026-12-01T21:32:22.902Z" },
 ]
+
+[[package]]
+name = "team-talos"
+version = "0.1.0"
+source = { virtual = "." }
+dependencies = [
+    { name = "fastapi" },
+    { name = "httpx" },
+    { name = "openai" },
+    { name = "pydantic" },
+    { name = "pynacl" },
+    { name = "python-dotenv" },
+    { name = "pyyaml" },
+    { name = "streamlit" },
+    { name = "uvicorn" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fastapi", specifier = ">=0.165.2" },
+    { name = "httpx", specifier = ">=0.29.0" },
+    { name = "openai", specifier = ">=3.65.0" },
+    { name = "pydantic", specifier = ">=2.14.4" },
+    { name = "pynacl", specifier = ">=1.6.2" },
+    { name = "python-dotenv", specifier = ">=1.2.4" },
+    { name = "pyyaml", specifier = ">=6.0.4" },
+    { name = "streamlit", specifier = ">=1.68.0" },
+    { name = "uvicorn", specifier = ">=0.56.0" },
+]
+
+[package.metadata.requires-dev]
+dev = [{ name = "pytest", specifier = ">=9.2.0" }]
 
 [[package]]
 name = "truststore"

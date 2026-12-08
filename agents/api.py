@@ -17,7 +17,7 @@ load_dotenv(override=False)
 # any caller without it, so the vault can't be reached by going around the gateway.
 AGENT_TOKEN = os.getenv("AGENT_TOKEN", "")
 if not AGENT_TOKEN:
-    logging.getLogger("spotreality.agents").warning(
+    logging.getLogger("talos.agents").warning(
         "AGENT_TOKEN is not set: /invoke accepts any caller. Keep this service on 127.0.0.1.")
 
 
@@ -26,7 +26,7 @@ def require_gateway(x_gateway_token: str = Header(default="")) -> None:
         raise HTTPException(status_code=401, detail="GATEWAY_TOKEN_REQUIRED")
 
 
-app = FastAPI(title="SpotReality Personal Agent")
+app = FastAPI(title="Talos Personal Agent")
 
 vault = VaultStore()
 personal_agent = PersonalAgent(vault=vault)

@@ -23,7 +23,7 @@ from agents.garage import SCENARIOS, GarageAgent  # noqa: E402  (reads .env at i
 
 CONTROL_TOKEN = os.getenv("GARAGE_CONTROL_TOKEN", "")
 if not CONTROL_TOKEN:
-    logging.getLogger("spotreality.garage").warning(
+    logging.getLogger("talos.garage").warning(
         "GARAGE_CONTROL_TOKEN is not set: /garage/send accepts any caller. Keep this service on 127.0.0.1.")
 
 
@@ -32,7 +32,7 @@ def require_control(x_control_token: str = Header(default="")) -> None:
         raise HTTPException(status_code=401, detail="CONTROL_TOKEN_REQUIRED")
 
 
-app = FastAPI(title="SpotReality Garage Agent")
+app = FastAPI(title="Talos Garage Agent")
 garage = GarageAgent()
 
 
