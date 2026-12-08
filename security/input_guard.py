@@ -51,7 +51,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from security.decoders import scan as decode_scan
+from security.decoders import scan as decode_scan, transforms
 from security.filter import get_default_filter
 from security.models import CONFIDENCE, Category, FilterResult, Match, Severity
 
@@ -252,6 +252,16 @@ def inspect(
         # the mock judge) weigh it rather than seeing a message with no evidence at all.
         hints.append(Match("encoded content in payload", Category.ENCODED_CONTENT,
                            Severity.SUSPICIOUS, "decoded"))
+    # ---- stage 1 on ciphered text (reversed, Caesar/ROT13, Atbash, upside-down, NATO) -------
+    # Not "encodings" a decoder can recognise (any text can be reversed), so they only count
+    # when the transformed text is an outright attack; they never add hints on their own.
+    for label, transformed in transforms(text):
+        res = flt.scan(transformed)
+        if res.blocked:
+            return done(GuardResult(Severity.BLOCK, "decoded", res.matches, decoded,
+                                    reason=_reason(res, f"{label} -> "),
+                                    stage1_verdict=Severity.BLOCK))
+
     stage1 = max((m.severity for m in hints), default=Severity.CLEAN)
     hint_reason = _reason(FilterResult(stage1, hints, "", 0.0))
 

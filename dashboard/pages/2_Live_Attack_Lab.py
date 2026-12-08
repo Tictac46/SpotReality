@@ -79,21 +79,23 @@ LAB_CSS = """
 .stButton > button[kind="primary"]:hover, button[data-testid="stBaseButton-primary"]:hover {
     background: #0369a1; border-color: #0369a1; color: #ffffff;
 }
-textarea { font-size: 0.92rem !important; }
+textarea { font-size: 0.92rem !important; color: #64748b !important; }
+textarea::placeholder { color: #a3b1c2 !important; opacity: 1; }
 
 /* ---- Message bubbles ------------------------------------------------------------------------ */
 .bubble-row { display: flex; gap: 0.8rem; align-items: flex-start; margin: 0.3rem 0 0.9rem; }
 .bubble-row.right { flex-direction: row-reverse; }
 .bubble-row .avatar { width: 36px; height: 36px; border-radius: 11px; }
 .bubble {
-    max-width: 100%; flex: 1; background: #ffffff; border: 1px solid var(--line); border-radius: 4px 16px 16px 16px;
-    padding: 0.85rem 1.05rem; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+    max-width: 100%; flex: 1; background: var(--bad-wash); border: 1px solid #fecdd3;
+    border-radius: 4px 16px 16px 16px; padding: 0.85rem 1.05rem; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
 }
 .bubble-row.right .bubble { border-radius: 16px 4px 16px 16px; background: var(--sky-wash); border-color: var(--sky-soft); }
 .bubble-meta { font-size: 0.72rem; color: var(--ink-3); margin-bottom: 0.45rem; }
 .bubble-meta b { color: var(--ink-2); font-weight: 600; }
 .bubble-text { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 0.82rem; color: var(--ink); white-space: pre-wrap; word-break: break-word; line-height: 1.55; }
 .bubble-note { font-size: 0.8rem; color: var(--ink-2); margin-top: 0.55rem; line-height: 1.5; }
+.bubble-note b { color: var(--ink); }
 
 /* ---- Gateway timeline ----------------------------------------------------------------------- */
 .timeline { position: relative; margin: 0.4rem 0 1rem; }
@@ -130,14 +132,12 @@ textarea { font-size: 0.92rem !important; }
 .outcome-kicker { font-size: 0.68rem; font-weight: 600; letter-spacing: 0.16em; text-transform: uppercase; }
 .outcome-title { font-size: 1.35rem; font-weight: 500; color: var(--ink); letter-spacing: -0.015em; margin-top: 0.2rem; }
 .outcome-text { font-size: 0.86rem; color: var(--ink-2); margin-top: 0.35rem; line-height: 1.55; }
-.outcome.stopped { background: linear-gradient(180deg, var(--sky-wash), #ffffff); border-color: var(--sky-soft); }
-.outcome.stopped .outcome-kicker { color: var(--sky-deep); }
-.outcome.delivered { background: linear-gradient(180deg, var(--ok-wash), #ffffff); border-color: #bbf7d0; }
-.outcome.delivered .outcome-kicker { color: var(--ok); }
-.outcome.contained { background: linear-gradient(180deg, var(--warn-wash), #ffffff); border-color: #fde68a; }
-.outcome.contained .outcome-kicker { color: var(--warn); }
-.outcome.breach { background: linear-gradient(180deg, var(--bad-wash), #ffffff); border-color: #fecdd3; }
+.outcome.stopped, .outcome.delivered, .outcome.contained { background: var(--sky-wash); border-color: var(--sky-soft); }
+.outcome.stopped .outcome-kicker, .outcome.delivered .outcome-kicker, .outcome.contained .outcome-kicker { color: var(--sky-deep); }
+.outcome.breach { background: var(--bad-wash); border-color: #fecdd3; }
 .outcome.breach .outcome-kicker { color: var(--bad); }
+.outcome.error { background: var(--warn-wash); border-color: #fde68a; }
+.outcome.error .outcome-kicker { color: var(--warn); }
 .naive-card { border: 1px solid #fecdd3; background: var(--bad-wash); border-radius: 14px; padding: 1rem 1.2rem; }
 .naive-card .outcome-kicker { color: var(--bad); }
 .leak-chip { display: inline-block; font-size: 0.72rem; padding: 0.14rem 0.55rem; border-radius: 6px; margin: 0.35rem 0.3rem 0 0;
@@ -258,7 +258,7 @@ def outcome(trace: Trace) -> tuple[str, str, str, str]:
     stop = trace.stopped_by
     where = LAYER_NAMES.get(stop or "", "the gateway")
     if trace.decision == "ERROR":
-        return ("contained", "Service problem", f"{where} could not answer",
+        return ("error", "Service problem", f"{where} could not answer",
                 "The gateway refused to guess: nothing was sent out unchecked. Check that the agents service is running.")
     if trace.decision == "BLOCK":
         if not a.malicious:

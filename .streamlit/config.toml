@@ -12,3 +12,9 @@ baseRadius = "10px"
 
 [client]
 toolbarMode = "minimal"
+
+[server]
+# Only this machine can open the dashboard and the attack lab. The lab signs messages with the
+# garage's key and the console can clear the audit log, so don't expose them by accident.
+# To present from another device on purpose: streamlit run dashboard/app.py --server.address 0.0.0.0
+address = "localhost"

@@ -24,6 +24,8 @@ _CONFUSABLES = {
     "υ": "u", "χ": "x", "γ": "y",
     # Latin look-alikes
     "ı": "i", "ɡ": "g", "ℓ": "l",
+    # small capitals (ɪɢɴᴏʀᴇ): NFKD leaves these alone
+    **dict(zip("ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡʏᴢ", "abcdefghijklmnopqrstuvwyz")),
 }
 _LEET = {"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s"}
 
