@@ -3,6 +3,7 @@
   "domains": {
     "automotive": {
       "vehicle": {
+        "vehicle_id": "car-001",
         "vin": "1HGCM82633A004352",
         "make": "Honda",
         "model": "Accord",
@@ -21,21 +22,29 @@
           "service": "Front tire rotation & alignment",
           "odometer_miles": 39850
         }
-      ]
+      ],
+      "next_service": {
+        "date": "2027-01-20",
+        "service": "Annual inspection & oil change"
+      }
     },
     "financial": {
       "checking_account": {
         "account_last4": "8841",
         "routing_masked": "****1902",
-        "balance_usd": 14820.50,
+        "balance_usd": 14820.5,
         "ssn_last4": "4912"
       }
     },
     "medical": {
       "patient_summary": {
         "blood_type": "O+",
-        "allergies": ["Penicillin"],
-        "conditions": ["Seasonal rhinitis"],
+        "allergies": [
+          "Penicillin"
+        ],
+        "conditions": [
+          "Seasonal rhinitis"
+        ],
         "primary_care_provider": "Dr. Maya Lin"
       }
     }

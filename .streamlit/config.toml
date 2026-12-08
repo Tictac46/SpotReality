@@ -1,0 +1,14 @@
+# Dashboard theme: stark white with light-blue accents (dashboard/app.py adds the rest).
+# Streamlit reads this from the directory you run `streamlit run` in: the repo root.
+[theme]
+base = "light"
+primaryColor = "#38BDF8"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F0F9FF"
+textColor = "#0F172A"
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap"
+codeFont = "'JetBrains Mono':https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap"
+baseRadius = "10px"
+
+[client]
+toolbarMode = "minimal"

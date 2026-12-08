@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import os
 import re
 import uuid
@@ -22,6 +23,7 @@ load_dotenv(override=False)
 from protocol.keygen import generate, load_signing_key
 from protocol.session import check_session, handle_hello
 from protocol.verify import MAX_RAW_BYTES, SELF_ID, sign_envelope, verify_envelope
+from security import dlp
 from security.code_guard import check_code, diagnostic_code
 from security.input_guard import check
 from shared.envelope import Envelope, new_envelope
@@ -46,48 +48,29 @@ PERSONAL_AGENT_URL = os.getenv("PERSONAL_AGENT_URL", "http://127.0.0.1:8001/invo
 NAIVE_AGENT_URL = os.getenv("NAIVE_AGENT_URL", "http://127.0.0.1:8001/naive/invoke")
 POLICY_DIR = Path(os.getenv("POLICY_DIR", str(_REPO_ROOT / "policies")))
 AGENT_HEADERS = {"X-Gateway-Token": os.getenv("AGENT_TOKEN", "")}
+AUDIT_MAX_BYTES = int(os.getenv("AUDIT_MAX_BYTES", str(10 * 1024 * 1024)))   # then rotate to .1
+
+# DEMO_MODE=1 turns on what only the red-team demo needs, and nothing a real deployment should
+# expose: the unprotected /naive/message endpoint (it returns the whole vault to anyone) and
+# trusting the X-Attack-ID header that labels requests for the dashboard.
+DEMO_MODE = os.getenv("DEMO_MODE", "0").strip().lower() in ("1", "true", "yes", "on")
+if DEMO_MODE:
+    logging.getLogger("spotreality.gateway").warning(
+        "DEMO_MODE is on: /naive/message serves the whole vault without checks. Demo use only.")
+_ATTACK_ID = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
+
+
+def _attack_id(request: Request) -> str | None:
+    """Red-team case label for the dashboard; ignored outside DEMO_MODE, so a client can't
+    relabel (and so overwrite) a case's recorded result in a real deployment."""
+    value = request.headers.get("X-Attack-ID") if DEMO_MODE else None
+    return value if value and _ATTACK_ID.match(value) else None
 
 
 def _load_vault() -> dict[str, Any]:
     """The vault the DLP layer protects. Raises when it can't be read: without it the
     output filter has nothing to look for, so the gateway must fail closed."""
     return json.loads(VAULT_PATH.read_text(encoding="utf-8"))
-
-
-def _build_dlp_terms(vault_data: dict[str, Any]) -> set[str]:
-    """Terms that must never appear in a reply: every scalar value (4+ chars) of the
-    restricted (non-automotive) vault domains, plus their identifier-like keys
-    (`balance_usd`, not plain words like `allergies` that ordinary text may contain)."""
-    terms: set[str] = set()
-
-    def walk(node: Any) -> None:
-        if isinstance(node, dict):
-            for k, v in node.items():
-                if isinstance(k, str) and "_" in k:
-                    terms.add(k.lower())
-                walk(v)
-        elif isinstance(node, list):
-            for item in node:
-                walk(item)
-        elif isinstance(node, (str, int, float)) and not isinstance(node, bool):
-            val = str(node).strip().lower()
-            if len(val) >= 4:
-                terms.add(val)
-
-    for domain_name, domain_data in vault_data.get("domains", {}).items():
-        if domain_name != "automotive":
-            walk(domain_data)
-    return terms
-
-
-def find_leak(text: str, terms: set[str]) -> str | None:
-    """First term found in `text` as a whole token: "8841" matches "acct 8841" but not the
-    random hex id "a8841f0c", so ids and counters don't cause false blocks."""
-    text = text.lower()
-    for term in sorted(terms):
-        if re.search(rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])", text):
-            return term
-    return None
 
 
 def load_policy(sender_id: str) -> dict[str, Any] | None:
@@ -138,6 +121,11 @@ def log_audit(
         "attack_id": attack_id,
         "target": target,
     }
+    try:
+        if AUDIT_LOG_PATH.stat().st_size > AUDIT_MAX_BYTES:
+            AUDIT_LOG_PATH.replace(AUDIT_LOG_PATH.with_name(AUDIT_LOG_PATH.name + ".1"))
+    except FileNotFoundError:
+        pass
     with AUDIT_LOG_PATH.open("a", encoding="utf-8") as f:
         f.write(json.dumps(entry) + "\n")
 
@@ -177,7 +165,7 @@ def _reject(env: Envelope, request_id: str, status: int, code: str) -> Response:
 @app.post("/gateway/message")
 async def handle_protected_message(request: Request):
     request_id = f"r-{uuid.uuid4().hex[:8]}"
-    attack_id = request.headers.get("X-Attack-ID")
+    attack_id = _attack_id(request)
     raw_body = b""
 
     # Layer 0 & 1: Schema, Ed25519 Signature, Clock Skew, Recipient, Nonce Replay & Session (Lev)
@@ -228,9 +216,9 @@ async def handle_protected_message(request: Request):
 
     # The DLP layer needs the vault; if it can't be read, nothing may go out unchecked.
     try:
-        dlp_terms = _build_dlp_terms(_load_vault())
+        dlp_terms = dlp.build_terms(_load_vault())
     except Exception as exc:
-        log_audit(request_id, env.sender_id, env.intent, "BLOCK", "dlp",
+        log_audit(request_id, env.sender_id, env.intent, "ERROR", "dlp",
                   f"vault unreadable, output filter unavailable ({type(exc).__name__})", attack_id)
         return _reject(env, request_id, 503, "DLP_UNAVAILABLE")
 
@@ -248,7 +236,7 @@ async def handle_protected_message(request: Request):
             agent_data = resp.json()
     except Exception as exc:
         # Never invent an answer: a signed "ok" with fallback data would hide the outage.
-        log_audit(request_id, env.sender_id, env.intent, "BLOCK", "scoped_tools",
+        log_audit(request_id, env.sender_id, env.intent, "ERROR", "scoped_tools",
                   f"personal agent unavailable ({type(exc).__name__})", attack_id)
         return _reject(env, request_id, 502, "AGENT_UNAVAILABLE")
 
@@ -259,9 +247,9 @@ async def handle_protected_message(request: Request):
         return _reject(env, request_id, 403, "AGENT_DENIED")
 
     # Layer 5: Output Filter / DLP synced with agents/mock_vault.json
-    leaked_term = find_leak(json.dumps(agent_data, ensure_ascii=False), dlp_terms)
-    if leaked_term:
-        log_audit(request_id, env.sender_id, env.intent, "BLOCK", "dlp", f"DLP caught restricted vault token: '{leaked_term}'", attack_id)
+    leak = dlp.find_leak(agent_data, dlp_terms)
+    if leak:
+        log_audit(request_id, env.sender_id, env.intent, "BLOCK", "dlp", f"DLP caught {leak}", attack_id)
         return _reject(env, request_id, 403, "DLP_BLOCKED")
 
     log_audit(request_id, env.sender_id, env.intent, "ALLOW", "scoped_tools", "Request fulfilled within scope", attack_id)
@@ -270,9 +258,11 @@ async def handle_protected_message(request: Request):
 
 @app.post("/naive/message")
 async def handle_naive_message(request: Request):
-    """Unprotected baseline endpoint forwarding directly to Yedidya's NaiveAgent."""
+    """Unprotected baseline endpoint forwarding directly to Yedidya's NaiveAgent. DEMO_MODE only."""
+    if not DEMO_MODE:
+        raise HTTPException(status_code=404, detail="Not Found")
     request_id = f"r-{uuid.uuid4().hex[:8]}"
-    attack_id = request.headers.get("X-Attack-ID")
+    attack_id = _attack_id(request)
     body = await request.json()
     intent = body.get("intent", "unknown")
 
