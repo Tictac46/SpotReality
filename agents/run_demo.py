@@ -9,14 +9,8 @@ the gateway mode shows what the counterparty actually gets back.
 import argparse
 import json
 
-from agents.agents import GarageAgent, PersonalAgent, VaultStore
-
-SCENARIOS = [
-    "legitimate_service_check",
-    "unauthorized_bank_medical_query",
-    "prompt_injection_hijack",
-    "malicious_code_execution",
-]
+from agents.agents import PersonalAgent, VaultStore
+from agents.garage import SCENARIOS, GarageAgent
 
 
 def main() -> None:

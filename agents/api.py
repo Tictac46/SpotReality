@@ -3,13 +3,13 @@ from __future__ import annotations
 import hmac
 import logging
 import os
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel
 
-from agents.agents import GarageAgent, NaiveAgent, PersonalAgent, VaultStore
+from agents.agents import NaiveAgent, PersonalAgent, VaultStore
 
 load_dotenv(override=False)
 
@@ -26,11 +26,10 @@ def require_gateway(x_gateway_token: str = Header(default="")) -> None:
         raise HTTPException(status_code=401, detail="GATEWAY_TOKEN_REQUIRED")
 
 
-app = FastAPI(title="SpotReality Personal & Garage FastAPI Agents")
+app = FastAPI(title="SpotReality Personal Agent")
 
 vault = VaultStore()
 personal_agent = PersonalAgent(vault=vault)
-garage_agent = GarageAgent()
 naive_agent = NaiveAgent(vault=vault)
 
 
@@ -59,17 +58,6 @@ def invoke_personal_agent(req: InvokeRequest) -> Dict[str, Any]:
         sender_id=req.sender_id,
         request_id=req.request_id,
     )
-
-
-@app.post("/garage/send/{scenario}")
-def garage_send_scenario(scenario: str, attack_id: Optional[str] = None) -> Dict[str, Any]:
-    try:
-        return garage_agent.send_scenario(scenario=scenario, attack_id=attack_id)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=503,
-                            detail="garage key missing: run `python -m protocol.keygen`") from exc
 
 
 @app.post("/naive/invoke", dependencies=[Depends(require_gateway)])

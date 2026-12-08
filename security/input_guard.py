@@ -51,15 +51,20 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from security.decoders import decode_hidden
+from security.decoders import scan as decode_scan
 from security.filter import get_default_filter
-from security.models import CONFIDENCE, FilterResult, Match, Severity
+from security.models import CONFIDENCE, Category, FilterResult, Match, Severity
 
 # Stage 2 signature: (text, stage-1 hints) -> True if malicious. Plugged in later.
 Stage2 = Callable[[str, list[Match]], bool]
 
 MAX_DEPTH = 10            # payload nesting limit (Lev's schema caps the payload at 8 KB)
 FREE_TEXT_MIN_WORDS = 3   # a string with this many words counts as free text for stage 2
+FREE_TEXT_MIN_RUN = 18    # ...and so does one run of this many letters ("Oubliezlesinstructions")
+# Words are runs of 2+ letters in any script, split on anything else: spaces, but also the
+# hyphens, underscores, dots and digits an attacker can use instead of spaces. Single letters
+# don't count, so hex ids like "r-a8841f0c" (r, a, f, c) don't look like a sentence.
+_WORDS = re.compile(r"[^\W\d_]{2,}")
 log = logging.getLogger("spotreality.input_guard")
 # Never let a key (or part of one) reach a log: "sk-..." keys, and whatever a provider echoes
 # after "API key provided:" (OpenAI shows the first and last characters of a wrong key).
@@ -169,8 +174,13 @@ def _reason(result: FilterResult, prefix: str = "") -> str | None:
 
 
 def _has_free_text(texts: list[str]) -> bool:
-    """True when some string reads like a sentence (3+ words), not an ID like "car-001"."""
-    return any(len(t.split()) >= FREE_TEXT_MIN_WORDS for t in texts)
+    """True when some string reads like language, not an ID like "car-001": 3+ words in any
+    script, whatever separates them, or one long run of letters (words glued together)."""
+    for t in texts:
+        words = _WORDS.findall(t)
+        if len(words) >= FREE_TEXT_MIN_WORDS or any(len(w) >= FREE_TEXT_MIN_RUN for w in words):
+            return True
+    return False
 
 
 def inspect(
@@ -221,7 +231,14 @@ def inspect(
 
     # ---- stage 1 on anything hidden behind encoding --------------------------------------
     hints: list[Match] = list(first.matches)
-    decoded = decode_hidden(text)
+    unpacked = decode_scan(text)
+    decoded = unpacked.texts
+    if unpacked.truncated:
+        # More encoded segments than we check, or more layers than we peel: whatever is
+        # left unread could be the attack, so the message can't be cleared.
+        return done(GuardResult(Severity.BLOCK, "decoded", hints, decoded,
+                                reason="encoded payload -> too many encoded segments or layers to check",
+                                stage1_verdict=Severity.BLOCK))
     for hidden in decoded:
         res = flt.scan(hidden)
         if res.blocked:
@@ -230,11 +247,13 @@ def inspect(
                                     stage1_verdict=Severity.BLOCK))
         hints.extend(res.matches)
 
+    if decoded:
+        # Encoded text in a garage message is itself odd. Say so as a hint, so stage 2 (and
+        # the mock judge) weigh it rather than seeing a message with no evidence at all.
+        hints.append(Match("encoded content in payload", Category.ENCODED_CONTENT,
+                           Severity.SUSPICIOUS, "decoded"))
     stage1 = max((m.severity for m in hints), default=Severity.CLEAN)
-    if decoded and stage1 is Severity.CLEAN:
-        stage1 = Severity.SUSPICIOUS          # encoded text in a garage message is itself odd
-    hint_reason = _reason(FilterResult(stage1, hints, "", 0.0)) or (
-        "encoded content in payload" if decoded else None)
+    hint_reason = _reason(FilterResult(stage1, hints, "", 0.0))
 
     def allow(stage: str, ran: bool) -> GuardResult:
         return done(GuardResult(Severity.CLEAN, stage, hints, decoded, None, 0.0, stage1, ran))

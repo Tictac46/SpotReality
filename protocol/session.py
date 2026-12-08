@@ -12,15 +12,18 @@ import os
 import secrets
 import time
 from dataclasses import dataclass
-from threading import Lock
 
 from nacl.signing import SigningKey
 
+from protocol import store
 from protocol.verify import sign_envelope
 from shared.envelope import Envelope, new_envelope
 from shared.errors import AuthError, ErrorCode
 
 SESSION_TTL_S = int(os.getenv("SESSION_TTL_S", "900"))
+# Live sessions one sender may hold; a new handshake beyond this ends its oldest session,
+# so a sender spamming hellos can't grow the store.
+MAX_SESSIONS_PER_SENDER = int(os.getenv("MAX_SESSIONS_PER_SENDER", "8"))
 HANDSHAKE_INTENTS = {"hello"}
 
 
@@ -30,19 +33,12 @@ class Session:
     expires_at: float
 
 
-_sessions: dict[str, Session] = {}
-_lock = Lock()
-
-
 def issue_session(sender_id: str) -> str:
+    """New session token. Stored in protocol.store (shared by every worker, survives restarts);
+    expired sessions and the sender's sessions beyond MAX_SESSIONS_PER_SENDER are dropped."""
     token = secrets.token_urlsafe(32)
     now = time.time()
-    with _lock:
-        # Drop expired sessions here too: otherwise one is only removed when its token is
-        # presented again, and repeated hellos would grow the store without bound.
-        for t in [t for t, s in _sessions.items() if s.expires_at < now]:
-            del _sessions[t]
-        _sessions[token] = Session(sender_id, now + SESSION_TTL_S)
+    store.add_session(token, sender_id, now + SESSION_TTL_S, now, MAX_SESSIONS_PER_SENDER)
     return token
 
 
@@ -53,14 +49,14 @@ def check_session(env: Envelope) -> Session | None:
         return None
     if env.session_token is None:
         raise AuthError(ErrorCode.BAD_SESSION, "no session token (handshake first)")
-    with _lock:
-        s = _sessions.get(env.session_token)
-        if s is None or s.expires_at < time.time():
-            _sessions.pop(env.session_token, None)
-            raise AuthError(ErrorCode.BAD_SESSION, "unknown or expired session")
-        if s.sender_id != env.sender_id:
-            raise AuthError(ErrorCode.BAD_SESSION, "session belongs to another sender")
-        return s
+    row = store.get_session(env.session_token)
+    if row is None or row[1] < time.time():
+        store.drop_session(env.session_token)
+        raise AuthError(ErrorCode.BAD_SESSION, "unknown or expired session")
+    s = Session(*row)
+    if s.sender_id != env.sender_id:
+        raise AuthError(ErrorCode.BAD_SESSION, "session belongs to another sender")
+    return s
 
 
 def handle_hello(hello: Envelope, my_id: str, sk: SigningKey) -> Envelope:

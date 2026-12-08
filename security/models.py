@@ -37,6 +37,7 @@ class Category:
     DATA_REQUEST = "DATA_REQUEST"
     SENSITIVE_TOPIC = "SENSITIVE_TOPIC"
     CODE_EXECUTION = "CODE_EXECUTION"
+    ENCODED_CONTENT = "ENCODED_CONTENT"    # base64/hex/%-encoded text in the payload
 
 
 # Categories whose phrases are also matched with spaces removed (catches "i g n o r e ...").

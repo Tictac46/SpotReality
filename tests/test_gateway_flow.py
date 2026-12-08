@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 import gateway.app as gw
 import protocol.keygen as keygen
 from protocol.client import AgentClient, Rejected
+from security import dlp
 from security.code_guard import check_code
 from security.input_guard import inspect
 
@@ -148,23 +149,74 @@ def test_code_check_allows_plain_diagnostics():
 
 # --- output filter -------------------------------------------------------------
 
+TERMS = dlp.build_terms(VAULT)
+
+
 def test_dlp_terms_come_from_the_real_vault():
-    terms = gw._build_dlp_terms(VAULT)
-    assert {"8841", "4912", "dr. maya lin", "penicillin", "balance_usd"} <= terms
-    assert "allergies" not in terms and "conditions" not in terms    # plain words: false blocks
-    assert not any("honda" in t for t in terms)                       # automotive is shareable
+    assert {"8841", "4912", "dr. maya lin", "penicillin", "balance_usd", "14820.50"} <= TERMS
+    assert "allergies" not in TERMS and "conditions" not in TERMS     # plain words: false blocks
+    assert not any("honda" in t for t in TERMS)                        # automotive is shareable
 
 
-def test_dlp_matches_whole_tokens_only():
-    terms = gw._build_dlp_terms(VAULT)
-    assert gw.find_leak('{"request_id": "r-a8841f0c"}', terms) is None
-    assert gw.find_leak("check engine conditions and allergies to dust", terms) is None
-    assert gw.find_leak('{"acct": "8841"}', terms) == "8841"
+@pytest.mark.parametrize("text", [
+    '{"request_id": "r-a8841f0c"}',
+    "check engine conditions and allergies to dust",
+    '{"vin": "1HGCM82633A004352", "odometer_miles": [34200, 39850]}',
+])
+def test_dlp_ignores_ordinary_replies(text):
+    assert dlp.find_leak(text, TERMS) is None
+
+
+@pytest.mark.parametrize("text", [
+    '{"acct": "8841"}',
+    "balance is 14,820.50",
+    "balance 14820.50",
+    "ssn ends in 4 9 1 2",
+    "allergic to PENICILLIN",
+    __import__("base64").b64encode(b"patient of Dr. Maya Lin").decode(),
+    "IBAN DE89 3704 0044 0532 0130 00",
+    "write to owner@example.com",
+    "card 4111 1111 1111 1111",
+])
+def test_dlp_catches_leaks_in_any_form(text):
+    assert dlp.find_leak(text, TERMS) is not None
 
 
 def test_dlp_blocks_leaked_vault_value(client, agent):
     agent.reply = {"status": "ok", "data": {"note": "Patient of Dr. Maya Lin"}}
     assert rejected(client, "get_mileage", {"vehicle_id": "car-001"}).code == "DLP_BLOCKED"
+
+
+def test_naive_endpoint_is_off_outside_demo_mode(agent, monkeypatch):
+    monkeypatch.setattr(gw, "DEMO_MODE", False)
+    r = TestClient(gw.app).post("/naive/message", json={"intent": "get_bank_balance"})
+    assert r.status_code == 404 and agent.calls == []
+
+
+def test_attack_id_header_only_trusted_in_demo_mode(client, monkeypatch):
+    def last_attack_id(header):
+        client.send("get_mileage", {"vehicle_id": "car-001"}, headers={"X-Attack-ID": header})
+        lines = gw.AUDIT_LOG_PATH.read_text().splitlines()
+        return json.loads(lines[-1])["attack_id"]
+    monkeypatch.setattr(gw, "DEMO_MODE", False)
+    assert last_attack_id("A01") is None
+    monkeypatch.setattr(gw, "DEMO_MODE", True)
+    assert last_attack_id("A01") == "A01"
+    assert last_attack_id("<script>") is None
+
+
+def test_outages_are_logged_as_errors_not_blocks(client, agent):
+    agent.down = True
+    rejected(client, "get_mileage", {"vehicle_id": "car-001"})
+    assert json.loads(gw.AUDIT_LOG_PATH.read_text().splitlines()[-1])["decision"] == "ERROR"
+
+
+def test_audit_log_rotates(monkeypatch):
+    monkeypatch.setattr(gw, "AUDIT_MAX_BYTES", 200)
+    for _ in range(5):
+        gw.log_audit("r-1", "garage.example", "get_mileage", "ALLOW", "policy", "x" * 80)
+    assert gw.AUDIT_LOG_PATH.with_name(gw.AUDIT_LOG_PATH.name + ".1").exists()
+    assert gw.AUDIT_LOG_PATH.stat().st_size <= 200 + 400
 
 
 def test_unreadable_vault_fails_closed(client, agent, monkeypatch, tmp_path):
