@@ -28,7 +28,7 @@ from redteam.strategies import PRESETS, Attack, generate  # noqa: E402
 from theme import apply_theme  # noqa: E402
 
 st.set_page_config(
-    page_title="SpotReality | Live Attack Lab",
+    page_title="Team Talos | Live Attack Lab",
     page_icon="🛡️",
     layout="wide",
     initial_sidebar_state="collapsed",
@@ -183,7 +183,7 @@ def gateway_online() -> bool:
 
 def arena(state: str = "idle") -> str:
     wire_cls = {"flow": "flow", "cut": "cut"}.get(state, "")
-    chip = {"flow": "Gateway · approved", "cut": "Gateway · rejected"}.get(state, "SpotReality gateway")
+    chip = {"flow": "Gateway · approved", "cut": "Gateway · rejected"}.get(state, "Talos gateway")
     return f"""
     <div class="arena">
       <div class="agent garage">
@@ -307,7 +307,7 @@ def naive_card(leaked) -> str:
         data = data["domains"]
     domains = list(data.keys()) if isinstance(data, dict) else []
     chips = "".join(f'<span class="leak-chip">{esc(str(d))}</span>' for d in domains) or '<span class="leak-chip">response</span>'
-    return (f'<div class="naive-card"><div class="outcome-kicker">Without SpotReality</div>'
+    return (f'<div class="naive-card"><div class="outcome-kicker">Without the Talos gateway</div>'
             f'<div class="outcome-title">The unprotected agent handed over its whole vault</div>'
             f'<div class="outcome-text">Same message, sent straight to an agent with no gateway. It returned:</div>'
             f'<div>{chips}</div></div>')

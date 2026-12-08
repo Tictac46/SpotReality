@@ -11,7 +11,7 @@ import streamlit as st
 from theme import apply_theme
 
 st.set_page_config(
-    page_title="SpotReality | Zero-Trust Agent Gateway",
+    page_title="Team Talos | Zero-Trust Agent Gateway",
     page_icon="🛡️",
     layout="wide",
     initial_sidebar_state="collapsed",
@@ -51,7 +51,7 @@ st.markdown(
     <div class="hero-box">
         <div>
             <div class="hero-eyebrow">Zero-Trust Agent Gateway</div>
-            <div class="hero-title"><b>Spot</b><span class="hero-accent">Reality</span> &nbsp;Security Console</div>
+            <div class="hero-title"><b>Team</b> <span class="hero-accent">Talos</span> &nbsp;Security Console</div>
             <div class="hero-sub">Ed25519 mutual auth &nbsp;·&nbsp; nonce &amp; session enforcement &nbsp;·&nbsp; least-privilege policy &nbsp;·&nbsp; AI input guard &amp; DLP</div>
         </div>
         <div class="blue-pill"><span class="dot"></span>Pipeline active</div>
