@@ -15,10 +15,10 @@ import streamlit as st
 
 from agents.owner import owner_reply
 from agents.reader import FIELDS
-from policy_io import ICONS, read_levels
+from policy_io import ICONS, read_levels, write_levels
 from redteam.live import GatewayDown, Lab
 from redteam.strategies import Attack, generate
-from shared.data_categories import CATEGORIES, SHARE, category_of_path
+from shared.data_categories import CATEGORIES, DENY, SHARE, category_of_path
 from theme import apply_theme
 
 CSS = """
@@ -240,11 +240,20 @@ with top_l:
         f'<div class="chat-name">Personal AI</div><div class="chat-mode {mode}">'
         f'{"Protected by Talos" if talos else "No protection"}</div></div></div>', unsafe_allow_html=True)
 
-strip = "".join(
-    f'<span class="{"open" if levels[c] == SHARE else "closed"}">{ICONS.get(c, "")} {CATEGORIES[c].label} · '
-    f'{"available" if levels[c] == SHARE else "protected"}</span>' for c in CATEGORIES)
-st.markdown(f'<div class="policy-strip">{strip}</div>', unsafe_allow_html=True)
-st.page_link(st.session_state["_pages"]["landing"], label="Change settings (categories, protection)", icon="⚙️")
+# Click a category to flip it between available and protected. Selected = available. The same
+# policy file as the Home page and the lab; the gateway re-reads it for the next message.
+def _categories_changed() -> None:
+    chosen = set(st.session_state.get("chat_categories") or [])
+    write_levels({c: SHARE if c in chosen else DENY for c in CATEGORIES})
+
+
+st.session_state["chat_categories"] = [c for c in CATEGORIES if levels.get(c) == SHARE]
+st.pills("Categories", list(CATEGORIES), selection_mode="multi", key="chat_categories",
+         on_change=_categories_changed, label_visibility="collapsed",
+         format_func=lambda c: f"{ICONS.get(c, '')} {CATEGORIES[c].label} · "
+                               f"{'available' if levels.get(c) == SHARE else 'protected'}")
+st.caption("Click a category to make it available or protected. Highlighted = available. "
+           "Applies to the next message.")
 st.divider()
 
 
