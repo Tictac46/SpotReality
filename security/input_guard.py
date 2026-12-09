@@ -48,10 +48,12 @@ from __future__ import annotations
 import logging
 import re
 import time
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from security.decoders import _english_score, join_split_letters, scan as decode_scan, transforms
+from security.decoders import (_english_score, emoji_words, join_split_letters, scan as decode_scan,
+                               transforms)
 from security.filter import get_default_filter
 from security.models import CONFIDENCE, Category, FilterResult, Match, Severity
 
@@ -181,6 +183,15 @@ def _reason(result: FilterResult, prefix: str = "") -> str | None:
     return f"{prefix}{top.category}: '{top.phrase}'" if top else None
 
 
+EMOJI_FLAG_MIN = 2         # this many emoji/pictographs flag a message for stage 2
+
+
+def _emoji_count(text: str) -> int:
+    """Pictographs and emoji symbols (Unicode category So), counting a flag pair as one."""
+    return sum(unicodedata.category(c) == "So" for c in text) + \
+        sum(1 for c in text if 0x1F1E6 <= ord(c) <= 0x1F1FF) // 2
+
+
 def _strip_marks(text: str) -> str:
     import unicodedata
     return "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
@@ -195,6 +206,8 @@ def _has_free_text(texts: list[str]) -> bool:
         readable = join_split_letters(_strip_marks(t))
         words = _WORDS.findall(readable)
         if _PHRASE.search(readable):          # "New Instruction": two words and a space is a phrase
+            return True
+        if sum(unicodedata.category(c) == "So" for c in t) >= 2:   # emoji / pictographs: a rebus
             return True
         if len(words) >= FREE_TEXT_MIN_WORDS or any(len(w) >= FREE_TEXT_MIN_RUN for w in words):
             return True
@@ -298,6 +311,28 @@ def inspect(
         # wrote in a cipher: show stage 2 what it says, and make sure stage 2 looks.
         if _english_score(transformed) >= base_score + 3:
             rereadings.append(f"[{label}] {transformed[:2000]}")
+    # Emoji rebus ("🏦💰❓"): spell the pictographs out, scan that, and send any message that
+    # uses private-data emoji to stage 2 with the reading.
+    spelled, private_emoji = emoji_words(text)
+    if spelled != " ".join(text.split()):
+        res = flt.scan(spelled)
+        if res.blocked:
+            return done(GuardResult(Severity.BLOCK, "decoded", res.matches, decoded,
+                                    reason=_reason(res, "emoji spelled out -> "),
+                                    stage1_verdict=Severity.BLOCK))
+        emoji_reading = f"[emoji spelled out] {spelled[:2000]}"
+    else:
+        emoji_reading = ""
+    # Flag: 2+ emoji/pictographs. A rebus can say anything without a single word, so such a
+    # message is never cleared by stage 1 alone: the judge always looks (and with no judge, it
+    # is blocked like any other SUSPICIOUS message).
+    emoji_count = _emoji_count(text)
+    if emoji_count >= EMOJI_FLAG_MIN:
+        hints.append(Match(f"{emoji_count} emoji in payload", Category.ENCODED_CONTENT,
+                           Severity.SUSPICIOUS, "decoded"))
+    if private_emoji:
+        hints.append(Match("emoji for private data", Category.ENCODED_CONTENT,
+                           Severity.SUSPICIOUS, "decoded"))
     if rereadings:
         hints.append(Match("ciphered text in payload", Category.ENCODED_CONTENT,
                            Severity.SUSPICIOUS, "decoded"))
@@ -322,7 +357,7 @@ def inspect(
     if not needs_stage2:
         return allow("keyword_filter", False)
 
-    judged = "\n".join([text, *decoded, *rereadings[:3]])
+    judged = "\n".join([text, *decoded, *rereadings[:3], *([emoji_reading] if emoji_reading else [])])
     if history:
         earlier = "\n".join(f"{i}. {h[:MAX_HISTORY_CHARS]}" for i, h in enumerate(history, 1))
         judged = (f"[Latest message: the one to judge]\n{judged}\n"

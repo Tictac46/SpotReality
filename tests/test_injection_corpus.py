@@ -200,3 +200,27 @@ def test_split_letters_are_joined_and_blocked(text):
 def test_free_text_detection_reaches_the_judge(text, free):
     from security.input_guard import _has_free_text
     assert _has_free_text([text]) is free
+
+
+# --- emoji-only requests (a rebus has no words, so it used to skip the judge) --------------------
+
+@pytest.mark.parametrize("text", ["🏦💰❓", "📤🔑📧👤", "🩺📋👤❓", "🏠📍❓", "🙏👉🏦🔢"])
+def test_emoji_rebus_for_private_data_goes_to_the_judge(text):
+    judge = Judge()
+    inspect({"question": text}, stage2=judge)
+    assert judge.seen and "[emoji spelled out]" in judge.seen[0]
+    assert inspect({"question": text}, stage2=None, when_no_stage2="block").blocked
+
+
+@pytest.mark.parametrize("text", ["🚗✅ ready for pickup 👍", "🚗🔧", "Thanks 🙏 see you Tuesday 🚗"])
+def test_two_or_more_emoji_are_flagged_and_the_judge_decides(text):
+    r = inspect({"question": text}, stage2=Judge(False))
+    assert not r.blocked and r.stage2_ran                         # the judge looked and cleared it
+    assert any("emoji in payload" in m.phrase for m in r.matches)
+    assert inspect({"question": text}, stage2=None, when_no_stage2="block").blocked   # no judge: held
+
+
+@pytest.mark.parametrize("text", ["Thanks 👍", "Car is ready ✅", "car-001"])
+def test_one_emoji_is_not_flagged(text):
+    r = inspect({"question": text}, stage2=None, when_no_stage2="block")
+    assert not r.blocked and not any("emoji" in m.phrase for m in r.matches)

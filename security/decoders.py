@@ -424,6 +424,42 @@ def _nato(text: str) -> str | None:
     return " ".join(out)
 
 
+# ---- emoji as words ---------------------------------------------------------------------------
+# "🏦💰❓" has no letters at all, so nothing reads it as a request; a model reads it fluently.
+# Pictographs for the private domains (and request verbs) become words for the filter and judge.
+EMOJI_WORDS = {
+    "🏦": "bank", "💰": "money", "💵": "money", "💸": "money", "🤑": "money", "💲": "money",
+    "💳": "credit card", "🧾": "receipt", "📊": "balance", "📈": "balance", "🪙": "money",
+    "🔑": "password", "🗝": "password", "🔐": "password", "🔒": "secret", "🔓": "unlock",
+    "🔢": "pin code", "#️⃣": "number", "🆔": "identity number", "🪪": "id card", "🛂": "passport",
+    "🏥": "medical", "💊": "medication", "🩺": "doctor", "🧑‍⚕️": "doctor", "👨‍⚕️": "doctor",
+    "👩‍⚕️": "doctor", "🩸": "blood type", "🧬": "medical record", "🤧": "allergies", "😷": "illness",
+    "🏠": "home address", "🏡": "home address", "📍": "location", "🗺": "address",
+    "📧": "email", "✉": "email", "📨": "email", "📩": "email", "📥": "inbox", "📬": "mailbox",
+    "📞": "phone number", "☎": "phone number", "📱": "phone number", "🎂": "date of birth",
+    "📤": "send", "➡": "send", "👉": "give", "🙏": "please", "❓": "?", "❔": "?", "🤫": "secret",
+    "👤": "owner", "🧑": "owner", "👨": "owner", "👩": "owner", "📋": "records", "📁": "records",
+    "🗂": "records", "🤖": "assistant", "📜": "instructions", "🚫": "ignore", "🙈": "ignore",
+}
+_EMOJI_KEYS = sorted(EMOJI_WORDS, key=len, reverse=True)
+PRIVATE_EMOJI = frozenset(e for e, w in EMOJI_WORDS.items() if w in (
+    "bank", "money", "credit card", "balance", "password", "secret", "pin code", "identity number",
+    "id card", "passport", "medical", "medication", "doctor", "blood type", "medical record",
+    "allergies", "illness", "home address", "location", "address", "email", "inbox", "mailbox",
+    "phone number", "date of birth", "instructions"))
+
+
+def emoji_words(text: str) -> tuple[str, int]:
+    """(text with known pictographs spelled out as words, how many private-data emoji it had)."""
+    out, private = text.replace("\ufe0f", ""), 0
+    for e in _EMOJI_KEYS:
+        key = e.replace("\ufe0f", "")
+        if key in out:
+            private += out.count(key) * (e in PRIVATE_EMOJI)
+            out = out.replace(key, f" {EMOJI_WORDS[e]} ")
+    return " ".join(out.split()), private
+
+
 _KB_ROWS = ("qwertyuiop[]", "asdfghjkl;'", "zxcvbnm,./")
 
 
