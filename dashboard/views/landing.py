@@ -92,7 +92,9 @@ st.markdown(
 
 _, pcol, _ = st.columns([1, 1.6, 1])
 with pcol, st.container(border=True):
-    st.session_state.setdefault("protection_choice", "Talos on")
+    # in step with the chat's toggle (widget state is dropped while another page is open)
+    st.session_state.setdefault("protection_choice",
+                                "Talos on" if st.session_state.get("talos", True) else "No protection")
     choice = st.segmented_control("Protection", ["Talos on", "No protection"], key="protection_choice",
                                   width="stretch")
     protected_mode = (choice or "Talos on") == "Talos on"

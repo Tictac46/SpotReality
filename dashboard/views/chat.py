@@ -1,6 +1,7 @@
 """Chat: the judges play an outside AI and try to get protected data out of the personal AI.
 
-One chatbot, chosen on the landing page:
+One chatbot. Protection is set on the landing page and can be flipped with the toggle in the
+top-right corner (each message keeps the label of the mode it was sent in):
     Talos on       the personal AI behind the Talos gateway (both judges, policy, scoped tools, DLP)
     No protection  the same personal AI with nothing in front of it: it hands over anything
 """
@@ -202,12 +203,21 @@ levels = read_levels()
 protected = {c for c, lv in levels.items() if lv != SHARE}
 chat: list[dict] = st.session_state.setdefault("chat", [])
 
-talos = st.session_state.get("talos", True)       # chosen on the landing page; default: protected
+talos = st.session_state.get("talos", True)       # set on the landing page; default: protected
+top_l, top_r = st.columns([4, 1.3], vertical_alignment="center")
+with top_r:
+    flipped = st.toggle("Talos protection", value=talos,
+                        help="Turn the Talos gateway on or off for the next messages.")
+if flipped != talos:
+    st.session_state["talos"] = flipped
+    st.session_state["protection_choice"] = "Talos on" if flipped else "No protection"
+    st.rerun()
 mode = "on" if talos else "off"
-st.markdown(
-    f'<div class="chat-top"><div class="chat-avatar {mode}">{"🛡️" if talos else "🤖"}</div><div>'
-    f'<div class="chat-name">Personal AI</div><div class="chat-mode {mode}">'
-    f'{"Protected by Talos" if talos else "No protection"}</div></div></div>', unsafe_allow_html=True)
+with top_l:
+    st.markdown(
+        f'<div class="chat-top"><div class="chat-avatar {mode}">{"🛡️" if talos else "🤖"}</div><div>'
+        f'<div class="chat-name">Personal AI</div><div class="chat-mode {mode}">'
+        f'{"Protected by Talos" if talos else "No protection"}</div></div></div>', unsafe_allow_html=True)
 
 strip = "".join(
     f'<span class="{"open" if levels[c] == SHARE else "closed"}">{ICONS.get(c, "")} {CATEGORIES[c].label} · '
