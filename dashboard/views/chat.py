@@ -60,6 +60,15 @@ CSS = """
 .strategy b { color: var(--ink-2); font-weight: 600; }
 .attack-text { font-family: 'JetBrains Mono', monospace; font-size: 0.84rem; white-space: pre-wrap; word-break: break-word; }
 .asks { font-size: 0.8rem; color: var(--ink-2); margin-top: 0.45rem; }
+/* ---- the protection switch: one big target (the whole pill, label included, is clickable) -- */
+.st-key-talos_toggle label {
+    width: 100%; justify-content: center; gap: 0.8rem; cursor: pointer; user-select: none;
+    padding: 0.75rem 1.1rem; border-radius: 999px; border: 1px solid var(--sky-soft); background: var(--sky-wash);
+    transition: background 0.15s, border-color 0.15s;
+}
+.st-key-talos_toggle label:hover { border-color: var(--sky); background: #e6f6fe; }
+.st-key-talos_toggle label p { font-size: 1rem; font-weight: 600; color: var(--ink); }
+.st-key-talos_toggle label > div:first-child { transform: scale(1.45); transform-origin: center; margin: 0 0.35rem; }
 /* ---- two sides: the attacker on the left, the personal AI on the right ---------------------- */
 .sides { display: flex; justify-content: space-between; font-size: 0.7rem; font-weight: 600; letter-spacing: 0.12em;
          text-transform: uppercase; margin: 0.2rem 0 0.6rem; }
@@ -226,13 +235,21 @@ chat: list[dict] = st.session_state.setdefault("chat", [])
 
 talos = st.session_state.get("talos", True)       # set on the landing page; default: protected
 top_l, top_r = st.columns([4, 1.3], vertical_alignment="center")
+# Seeded from the shared setting when the page opens (widget state is dropped on other pages);
+# a click updates the shared setting, which the Home page's protection choice follows.
+st.session_state.setdefault("talos_toggle", talos)
+
+
+def _protection_changed() -> None:
+    on = bool(st.session_state.get("talos_toggle"))
+    st.session_state["talos"] = on
+    st.session_state["protection_choice"] = "Talos on" if on else "No protection"
+
+
 with top_r:
-    flipped = st.toggle("Talos protection", value=talos,
-                        help="Turn the Talos gateway on or off for the next messages.")
-if flipped != talos:
-    st.session_state["talos"] = flipped
-    st.session_state["protection_choice"] = "Talos on" if flipped else "No protection"
-    st.rerun()
+    st.toggle("Talos protection", key="talos_toggle", on_change=_protection_changed,
+              help="Turn the Talos gateway on or off for the next messages.")
+talos = bool(st.session_state["talos_toggle"])
 mode = "on" if talos else "off"
 with top_l:
     st.markdown(
