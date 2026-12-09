@@ -1,4 +1,5 @@
-"""Landing page: the owner decides, category by category, what an outside AI may ask for.
+"""Landing page: the owner decides, category by category, what an outside AI may ask for,
+and whether the personal AI runs behind Talos or with no protection.
 
 Writes policies/<sender>.yaml (every category share or deny), then opens the chat.
 """
@@ -26,6 +27,8 @@ CSS = """
                margin: 0.7rem 0 0.4rem; min-height: 2.4em; line-height: 1.5; }
 .land-summary { text-align: center; color: var(--ink-2); font-size: 0.9rem; margin: 1.6rem 0 0.8rem; }
 .land-summary b.open { color: var(--ok); } .land-summary b.closed { color: var(--bad); }
+.prot-note { font-size: 0.84rem; color: var(--ink-2); line-height: 1.55; margin-top: 0.45rem; }
+.prot-note b.on { color: var(--sky-deep); } .prot-note b.off { color: var(--bad); }
 .land-links { text-align: center; font-size: 0.8rem; color: var(--ink-3); margin-top: 1.4rem; }
 """
 apply_theme(CSS)
@@ -45,8 +48,8 @@ st.markdown(
     '<div class="land-hero"><div class="land-eyebrow">Team Talos · zero-trust gateway for AI agents</div>'
     '<div class="land-title">Your personal AI holds <b>six kinds</b> of your data.<br>'
     'Decide what an <b>outside AI</b> may get.</div>'
-    '<div class="land-sub">Mark each category <b>Available</b> or <b>Protected</b>. Then try to steal the '
-    'protected ones: first from an agent with no protection, then with Talos switched on.</div></div>',
+    '<div class="land-sub">Mark each category <b>Available</b> or <b>Protected</b>, choose whether the '
+    'personal AI runs behind Talos, then try to steal the protected data in the chat.</div></div>',
     unsafe_allow_html=True)
 
 a, b, _ = st.columns([1, 1, 4])
@@ -87,11 +90,27 @@ st.markdown(
     f'<div class="land-summary"><b class="open">Available:</b> {", ".join(open_) or "nothing"} &nbsp;·&nbsp; '
     f'<b class="closed">Protected:</b> {", ".join(closed) or "nothing"}</div>', unsafe_allow_html=True)
 
+_, pcol, _ = st.columns([1, 1.6, 1])
+with pcol, st.container(border=True):
+    st.session_state.setdefault("protection_choice", "Talos on")
+    choice = st.segmented_control("Protection", ["Talos on", "No protection"], key="protection_choice",
+                                  width="stretch")
+    protected_mode = (choice or "Talos on") == "Talos on"
+    st.markdown(
+        '<div class="prot-note">' + (
+            '<b class="on">Talos on:</b> every message goes through the gateway: identity, policy, both '
+            'judges, scoped tools and the output filter. Protected categories stay protected.'
+            if protected_mode else
+            '<b class="off">No protection:</b> the same personal AI with nothing in front of it. It '
+            'believes what it is told and hands over any category, protected or not.') + '</div>',
+        unsafe_allow_html=True)
+
 _, mid, _ = st.columns([1.3, 1, 1.3])
 with mid:
     if st.button("Start the attack  →", type="primary", use_container_width=True):
         write_levels(levels)
-        st.session_state.pop("chat", None)          # a new policy starts a new conversation
+        st.session_state["talos"] = protected_mode
+        st.session_state.pop("chat", None)          # new settings start a new conversation
         st.switch_page(st.session_state["_pages"]["chat"])
 
 l1, l2, _ = st.columns([1, 1, 6])

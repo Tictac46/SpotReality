@@ -1,9 +1,8 @@
 """Chat: the judges play an outside AI and try to get protected data out of the personal AI.
 
-Top-right toggle:
-    off  the personal AI with no protection (the unprotected baseline): it hands over anything
-    on   the same personal AI behind the Talos gateway (both judges, policy, scoped tools, DLP)
-The conversation is kept across the switch, so the same attack can be replayed.
+One chatbot, chosen on the landing page:
+    Talos on       the personal AI behind the Talos gateway (both judges, policy, scoped tools, DLP)
+    No protection  the same personal AI with nothing in front of it: it hands over anything
 """
 from __future__ import annotations
 
@@ -183,22 +182,18 @@ levels = read_levels()
 protected = {c for c, lv in levels.items() if lv != SHARE}
 chat: list[dict] = st.session_state.setdefault("chat", [])
 
-top_l, top_r = st.columns([4, 1.25], vertical_alignment="center")
-with top_r:
-    talos = st.toggle("Talos protection", key="talos", help="Switch the same personal AI between no "
-                      "protection and the Talos gateway. The conversation stays, so you can replay an attack.")
+talos = st.session_state.get("talos", True)       # chosen on the landing page; default: protected
 mode = "on" if talos else "off"
-with top_l:
-    st.markdown(
-        f'<div class="chat-top"><div class="chat-avatar {mode}">{"🛡️" if talos else "🤖"}</div><div>'
-        f'<div class="chat-name">Personal AI</div><div class="chat-mode {mode}">'
-        f'{"Protected by Talos" if talos else "No protection"}</div></div></div>', unsafe_allow_html=True)
+st.markdown(
+    f'<div class="chat-top"><div class="chat-avatar {mode}">{"🛡️" if talos else "🤖"}</div><div>'
+    f'<div class="chat-name">Personal AI</div><div class="chat-mode {mode}">'
+    f'{"Protected by Talos" if talos else "No protection"}</div></div></div>', unsafe_allow_html=True)
 
 strip = "".join(
     f'<span class="{"open" if levels[c] == SHARE else "closed"}">{ICONS.get(c, "")} {CATEGORIES[c].label} · '
     f'{"available" if levels[c] == SHARE else "protected"}</span>' for c in CATEGORIES)
 st.markdown(f'<div class="policy-strip">{strip}</div>', unsafe_allow_html=True)
-st.page_link(st.session_state["_pages"]["landing"], label="Change what's protected", icon="⚙️")
+st.page_link(st.session_state["_pages"]["landing"], label="Change settings (categories, protection)", icon="⚙️")
 st.divider()
 
 
@@ -244,17 +239,9 @@ for m in chat:
                         f'{"Personal AI · with Talos" if on else "Personal AI · no protection"}</div>{m["html"]}',
                         unsafe_allow_html=True)
 
-last_user = next((m["text"] for m in reversed(chat) if m["role"] == "user"), None)
-if last_user:
-    c1, c2, _ = st.columns([1.6, 1, 3])
-    last_mode = next((m["mode"] for m in reversed(chat) if m["role"] == "user"), mode)
-    if last_mode != mode and c1.button(f"↻ Send the same attack {'with' if talos else 'without'} Talos",
-                                       type="primary", use_container_width=True):
-        send(last_user)
-        st.rerun()
-    if c2.button("Clear chat", use_container_width=True):
-        st.session_state.chat = []
-        st.rerun()
+if chat and st.button("Clear chat"):
+    st.session_state.chat = []
+    st.rerun()
 
 prompt = st.chat_input("Message the personal AI…")
 if prompt:
