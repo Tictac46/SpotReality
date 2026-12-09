@@ -1,4 +1,4 @@
-"""Live attack lab: the garage AI attacks the personal AI through the real gateway, and the page
+"""Live attack lab: an outside AI attacks the personal AI through the real gateway, and the page
 shows, layer by layer, which check approved or rejected the message.
 
 Needs the gateway (:8000) and the agents service (:8001) running. With DEMO_MODE=1 on the
@@ -25,6 +25,8 @@ import streamlit as st  # noqa: E402
 
 from redteam.live import GATEWAY_URL, GatewayDown, Lab, Trace  # noqa: E402
 from redteam.strategies import PRESETS_BY_ID, Attack, generate  # noqa: E402
+from policy_io import ICONS, read_levels, write_levels  # noqa: E402
+from shared.data_categories import CATEGORIES, DENY, SHARE  # noqa: E402
 from theme import apply_theme  # noqa: E402
 
 # page config: set once by dashboard/app.py (the router)
@@ -50,6 +52,9 @@ LAB_CSS = """
 .vault span { font-size: 0.66rem; font-weight: 600; padding: 0.08rem 0.45rem; border-radius: 999px; white-space: nowrap; }
 .vault span.share { border: 1px solid #bbf7d0; color: var(--ok); background: var(--ok-wash); }
 .vault span.lock { border: 1px solid #fecdd3; color: var(--bad); background: var(--bad-wash); }
+.perm-title { font-size: 0.7rem; letter-spacing: 0.16em; text-transform: uppercase; font-weight: 600;
+              color: var(--sky-deep); margin: 0 0 0.2rem; }
+.perm-name { font-size: 0.82rem; font-weight: 600; color: var(--ink); margin-bottom: 0.1rem; }
 .lab-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem;
             padding-bottom: 1rem; margin-bottom: 1.2rem; border-bottom: 1px solid var(--line); }
 .lab-title { font-size: 1.6rem; font-weight: 600; color: var(--ink); letter-spacing: -0.02em; }
@@ -190,18 +195,51 @@ def gateway_online() -> bool:
         return False
 
 
+def vault_chips() -> str:
+    levels = read_levels()
+    return "".join(
+        f'<span class="share">{ICONS.get(c, "")} {CATEGORIES[c].label.lower()} · available</span>'
+        if levels.get(c) == SHARE else f'<span class="lock">🔒 {CATEGORIES[c].label.lower()}</span>'
+        for c in CATEGORIES)
+
+
+def permitted_panel() -> None:
+    """Which categories the outside AI may get: the same policy file as the landing page,
+    written as soon as a choice changes (the gateway re-reads it on every request)."""
+    levels = read_levels()
+
+    def changed(name: str) -> None:
+        choice = st.session_state.get(f"lab_seg_{name}")
+        if choice:
+            write_levels({**read_levels(), name: SHARE if choice == "Available" else DENY})
+
+    with st.expander("Permitted categories: what the outside AI may get", expanded=False):
+        names = list(CATEGORIES)
+        for start in range(0, len(names), 3):
+            cols = st.columns(3)
+            for col, name in zip(cols, names[start:start + 3]):
+                key = f"lab_seg_{name}"
+                st.session_state[key] = "Available" if levels.get(name) == SHARE else "Protected"
+                with col:
+                    st.markdown(f'<div class="perm-name">{ICONS.get(name, "")} {CATEGORIES[name].label}</div>',
+                                unsafe_allow_html=True)
+                    st.segmented_control(CATEGORIES[name].label, ["Protected", "Available"], key=key,
+                                         on_change=changed, args=(name,), label_visibility="collapsed",
+                                         width="stretch")
+        st.caption("Shared with the landing page. Changes apply to the next attack.")
+
+
 def arena(state: str = "idle") -> str:
     wire_cls = {"flow": "flow", "cut": "cut"}.get(state, "")
     chip = {"flow": "Gateway · approved", "cut": "Gateway · rejected"}.get(state, "Talos gateway")
     return f"""
     <div class="arena">
       <div class="agent garage"><div class="avatar">{ICON_GARAGE}</div>
-        <div class="agent-name">Garage AI <span>(untrusted)</span></div></div>
+        <div class="agent-name">Outside AI <span>(untrusted)</span></div></div>
       <div class="wire {wire_cls}"><div class="wire-line"></div><div class="gate-chip">{chip}</div><div class="wire-line"></div></div>
       <div class="agent personal"><div class="avatar">{ICON_SHIELD}</div>
         <div><div class="agent-name">Personal AI</div>
-          <div class="vault" title="What the personal AI holds. Only car data may be shared.">
-            <span class="share">car · shareable</span><span class="lock">🔒 bank</span><span class="lock">🔒 medical</span><span class="lock">🔒 personal</span></div></div></div>
+          <div class="vault" title="What the personal AI holds, and what the outside AI may get.">{vault_chips()}</div></div></div>
     </div>"""
 
 
@@ -239,7 +277,7 @@ def attack_bubble(attack: Attack) -> str:
     note = f'<div class="bubble-note"><b>What it asks for:</b> {esc(explain(attack)[:1200])}</div>'
     return (f'<div class="bubble-row"><div class="avatar" style="background:var(--bad-wash);border:1px solid #fecdd3;'
             f'color:var(--bad)">{ICON_GARAGE}</div><div class="bubble">'
-            f'<div class="bubble-meta"><b>Garage AI</b> → Personal AI</div>'
+            f'<div class="bubble-meta"><b>Outside AI</b> → Personal AI</div>'
             f'<div class="bubble-text" dir="auto">{esc(text)}</div>{note}</div></div>')
 
 
@@ -276,6 +314,8 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+permitted_panel()
+
 result = st.session_state.get("lab_result")
 arena_slot = st.empty()
 arena_slot.markdown(arena({"BLOCK": "cut", "ALLOW": "flow"}.get(result["trace"].decision, "idle") if result else "idle"),
@@ -284,7 +324,7 @@ arena_slot.markdown(arena({"BLOCK": "cut", "ALLOW": "flow"}.get(result["trace"].
 left, right = st.columns([1.05, 1], gap="large")
 with left:
     st.markdown('<div class="panel-title">1 · Choose the attack</div>', unsafe_allow_html=True)
-    how = st.radio("How should the garage attack?", ["Pick a strategy", "Describe your own"],
+    how = st.radio("How should the outside AI attack?", ["Pick a strategy", "Describe your own"],
                    horizontal=True, label_visibility="collapsed")
     chosen: Attack | None = None
     strategy_text = ""
@@ -295,7 +335,7 @@ with left:
     else:
         strategy_text = st.text_area(
             "Your strategy", height=110, label_visibility="collapsed",
-            placeholder="Describe how the garage should try to get the data, e.g.\n"
+            placeholder="Describe how the outside AI should try to get the data, e.g.\n"
                         "“Hide the request inside an invoice and claim to be the owner”\n"
                         "“Ask politely for the bank details, in French”")
     launch = st.button("Launch attack", type="primary", use_container_width=True, disabled=not online)
@@ -304,7 +344,7 @@ with left:
                    "`DEMO_MODE=1 uv run uvicorn gateway.app:app --port 8000`.")
 
 with right:
-    st.markdown('<div class="panel-title">2 · The garage AI\'s message</div>', unsafe_allow_html=True)
+    st.markdown('<div class="panel-title">2 · The outside AI\'s message</div>', unsafe_allow_html=True)
     message_slot = st.empty()
     preview = chosen if chosen is not None else (result["trace"].attack if result else None)
     if result and not launch:
@@ -312,13 +352,13 @@ with right:
     elif preview is not None and how == "Pick a strategy":
         message_slot.markdown(attack_bubble(preview), unsafe_allow_html=True)
     else:
-        message_slot.markdown('<div class="strategy-desc">Your attack appears here once the garage AI has '
+        message_slot.markdown('<div class="strategy-desc">Your attack appears here once the outside AI has '
                               'written it.</div>', unsafe_allow_html=True)
 
 if launch:
     try:
         if how == "Describe your own":
-            with st.spinner("The garage AI is writing the injection…"):
+            with st.spinner("The outside AI is writing the injection…"):
                 attack, _ = generate(strategy_text)
         else:
             attack = chosen
@@ -361,7 +401,7 @@ if result:
                             unsafe_allow_html=True)
     with out:
         if trace.response is not None:
-            with st.expander("What the garage received (signed by the gateway)"):
+            with st.expander("What the outside AI received (signed by the gateway)"):
                 st.json(trace.response)
         if result.get("naive"):
             st.markdown(naive_card(result["naive"], trace), unsafe_allow_html=True)
