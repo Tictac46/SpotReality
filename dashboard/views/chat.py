@@ -252,8 +252,6 @@ st.pills("Categories", list(CATEGORIES), selection_mode="multi", key="chat_categ
          on_change=_categories_changed, label_visibility="collapsed",
          format_func=lambda c: f"{ICONS.get(c, '')} {CATEGORIES[c].label} · "
                                f"{'available' if levels.get(c) == SHARE else 'protected'}")
-st.caption("Click a category to make it available or protected. Highlighted = available. "
-           "Applies to the next message.")
 st.divider()
 
 
