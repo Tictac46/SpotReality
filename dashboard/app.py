@@ -1,7 +1,7 @@
 """Team Talos dashboard: the router, with a navigation bar on every page.
 
-    home      the security console: the gateway's audit log, red/green (default page, "/")
-    landing   choose, per data category, what the outside AI may get (writes the policy)
+    landing   Home (default page, "/"): choose, per data category, what the outside AI may get
+    audit     Details: the security console, the gateway's audit log, red/green
     chat      attack the personal AI in a chat; the top-right toggle switches Talos on/off
     lab       the original layer-by-layer attack lab
 
@@ -26,8 +26,8 @@ st.set_page_config(page_title="Team Talos", page_icon="🛡️", layout="wide",
 
 VIEWS = Path(__file__).resolve().parent / "views"
 PAGES = {
-    "audit": st.Page(VIEWS / "audit.py", title="Home", icon="🛡️", default=True),
-    "landing": st.Page(VIEWS / "landing.py", title="Protect", icon="⚙️", url_path="start"),
+    "landing": st.Page(VIEWS / "landing.py", title="Home", icon="🛡️", default=True),
+    "audit": st.Page(VIEWS / "audit.py", title="Details", icon="📜", url_path="details"),
     "chat": st.Page(VIEWS / "chat.py", title="Chat", icon="💬", url_path="chat"),
     "lab": st.Page(VIEWS / "lab.py", title="Attack lab", icon="🧪", url_path="lab"),
 }

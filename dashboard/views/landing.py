@@ -119,4 +119,4 @@ l1, l2, _ = st.columns([1, 1, 6])
 with l1:
     st.page_link(st.session_state["_pages"]["lab"], label="Attack lab", icon="🧪")
 with l2:
-    st.page_link(st.session_state["_pages"]["audit"], label="Security console", icon="📜")
+    st.page_link(st.session_state["_pages"]["audit"], label="Details", icon="📜")

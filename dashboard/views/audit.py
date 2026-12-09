@@ -56,7 +56,7 @@ st.markdown(
 )
 
 _go1, _go2, _ = st.columns([1.3, 1.1, 5])
-_go1.page_link(st.session_state["_pages"]["landing"], label="Choose what to protect  →")
+_go1.page_link(st.session_state["_pages"]["landing"], label="Home: choose what to protect  →")
 _go2.page_link(st.session_state["_pages"]["lab"], label="Open the attack lab  →")
 
 ctrl_left, ctrl_mid, ctrl_right = st.columns([6.2, 1.15, 1.25])
