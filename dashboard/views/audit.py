@@ -55,7 +55,9 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-st.page_link(st.session_state["_pages"]["lab"], label="Open the live attack lab  →")
+_go1, _go2, _ = st.columns([1.3, 1.1, 5])
+_go1.page_link(st.session_state["_pages"]["landing"], label="Choose what to protect  →")
+_go2.page_link(st.session_state["_pages"]["lab"], label="Open the attack lab  →")
 
 ctrl_left, ctrl_mid, ctrl_right = st.columns([6.2, 1.15, 1.25])
 with ctrl_left:
