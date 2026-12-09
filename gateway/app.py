@@ -210,8 +210,10 @@ async def handle_protected_message(request: Request):
     # and judge each message with the sender's recent allowed messages as context.
     now = time.time()
     history = await asyncio.to_thread(recent_history, env.sender_id, now, HISTORY_TTL_S, HISTORY_KEEP)
+    # Both judges see every message (both=True): the logical judge (keywords, decoders,
+    # re-readings) and the AI judge. It passes only if both pass.
     guard_res = await asyncio.to_thread(check, env, when_no_stage2="block",
-                                        when_stage2_fails="block", history=history)
+                                        when_stage2_fails="block", history=history, both=True)
     if guard_res.blocked:
         log_audit(request_id, env.sender_id, env.intent, "BLOCK", "input_guard", guard_res.reason or "Input guard blocked", attack_id)
         return _reject(env, request_id, 403, "INJECTION_BLOCKED")

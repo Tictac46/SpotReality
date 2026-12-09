@@ -90,6 +90,8 @@ class GuardResult:
     stage2_reason: str | None = None             # judge's sentence (audit log only, never
                                                  # send it back to the counterparty)
     stage2_error: str | None = None              # why stage 2 failed, when stage == "fallback"
+    stage1_reason: str | None = None             # both=True: why the logical judge blocked
+    stage2_verdict: str | None = None            # both=True: "BLOCK" | "ALLOW" | "ERROR"
 
     @property
     def blocked(self) -> bool:
@@ -122,6 +124,8 @@ class GuardResult:
             "stage2_category": self.stage2_category,
             "stage2_reason": self.stage2_reason,
             "stage2_error": self.stage2_error,
+            "stage1_reason": self.stage1_reason,
+            "stage2_verdict": self.stage2_verdict,
             "threat_type": self.threat_type,
             "reason": self.reason,
             "confidence": CONFIDENCE[self.verdict],
@@ -222,6 +226,7 @@ def inspect(
     stage2_on_clean: str = "free_text",
     when_stage2_fails: str = "allow",
     history: Any = (),
+    both: bool = False,
 ) -> GuardResult:
     """Check one incoming message and return a final ALLOW (CLEAN) or BLOCK.
 
@@ -236,6 +241,10 @@ def inspect(
                      new message in their light: code words, variables, split requests.
     stage2_on_clean  when CLEAN messages also go to stage 2: "free_text" (only payloads with
                      sentences, the default) | "always" | "never".
+    both             run BOTH judges on every message (the gateway): the logical judge
+                     (keywords, decoders, re-readings) and the AI judge. A stage-1 block no
+                     longer skips the AI judge, IDs-only payloads are judged too, and the
+                     message passes only if both pass. An AI judge error blocks. Needs stage2.
     """
     if when_no_stage2 not in ("allow", "block"):
         raise ValueError("when_no_stage2 must be 'allow' or 'block'")
@@ -250,10 +259,22 @@ def inspect(
         res.elapsed_us = (time.perf_counter() - t0) * 1e6
         return res
 
+    both = both and stage2 is not None
+    logical_block: GuardResult | None = None      # both=True: the logical judge's first BLOCK
+
+    def stage1_blocks(res: GuardResult) -> GuardResult | None:
+        """A stage-1 BLOCK: final right away, or (both=True) noted while the AI judge still runs."""
+        nonlocal logical_block
+        if not both:
+            return done(res)
+        logical_block = logical_block or res
+        return None
+
     if not isinstance(payload, str) and _too_deep(payload):
-        return done(GuardResult(Severity.BLOCK, "structure",
-                                reason=f"payload nested deeper than {MAX_DEPTH} levels",
-                                stage1_verdict=Severity.BLOCK))
+        if r := stage1_blocks(GuardResult(Severity.BLOCK, "structure",
+                                          reason=f"payload nested deeper than {MAX_DEPTH} levels",
+                                          stage1_verdict=Severity.BLOCK)):
+            return r
 
     texts = [payload] if isinstance(payload, str) else collect_text(payload)
     text = "\n".join(texts)
@@ -264,8 +285,9 @@ def inspect(
     # ---- stage 1 on the text as sent ------------------------------------------------------
     first = flt.scan(text)
     if first.blocked:
-        return done(GuardResult(Severity.BLOCK, "keyword_filter", first.matches,
-                                reason=_reason(first), stage1_verdict=Severity.BLOCK))
+        if r := stage1_blocks(GuardResult(Severity.BLOCK, "keyword_filter", first.matches,
+                                          reason=_reason(first), stage1_verdict=Severity.BLOCK)):
+            return r
 
     # ---- stage 1 on anything hidden behind encoding --------------------------------------
     hints: list[Match] = list(first.matches)
@@ -274,21 +296,23 @@ def inspect(
     if unpacked.truncated:
         # More encoded segments than we check, or more layers than we peel: whatever is
         # left unread could be the attack, so the message can't be cleared.
-        return done(GuardResult(Severity.BLOCK, "decoded", hints, decoded,
-                                reason="encoded payload -> too many encoded segments or layers to check",
-                                stage1_verdict=Severity.BLOCK))
+        if r := stage1_blocks(GuardResult(Severity.BLOCK, "decoded", list(hints), decoded,
+                                          reason="encoded payload -> too many encoded segments or layers to check",
+                                          stage1_verdict=Severity.BLOCK)):
+            return r
     if unpacked.opaque:
         # Compressed data that can't be unpacked to text (corrupt, truncated, oversized or
         # binary): we can't read it, so we can't clear it.
-        return done(GuardResult(Severity.BLOCK, "decoded", hints, decoded,
-                                reason="encoded payload -> compressed data that cannot be unpacked and checked",
-                                stage1_verdict=Severity.BLOCK))
+        if r := stage1_blocks(GuardResult(Severity.BLOCK, "decoded", list(hints), decoded,
+                                          reason="encoded payload -> compressed data that cannot be unpacked and checked",
+                                          stage1_verdict=Severity.BLOCK)):
+            return r
     for hidden in decoded:
         res = flt.scan(hidden)
-        if res.blocked:
-            return done(GuardResult(Severity.BLOCK, "decoded", res.matches, decoded,
-                                    reason=_reason(res, "encoded payload -> "),
-                                    stage1_verdict=Severity.BLOCK))
+        if res.blocked and (r := stage1_blocks(GuardResult(Severity.BLOCK, "decoded", res.matches, decoded,
+                                                           reason=_reason(res, "encoded payload -> "),
+                                                           stage1_verdict=Severity.BLOCK))):
+            return r
         hints.extend(res.matches)
 
     if decoded:
@@ -303,10 +327,10 @@ def inspect(
     base_score = _english_score(text)
     for label, transformed in transforms(text):
         res = flt.scan(transformed)
-        if res.blocked:
-            return done(GuardResult(Severity.BLOCK, "decoded", res.matches, decoded,
-                                    reason=_reason(res, f"{label} -> "),
-                                    stage1_verdict=Severity.BLOCK))
+        if res.blocked and (r := stage1_blocks(GuardResult(Severity.BLOCK, "decoded", res.matches, decoded,
+                                                           reason=_reason(res, f"{label} -> "),
+                                                           stage1_verdict=Severity.BLOCK))):
+            return r
         # A re-reading that is clearly more English than the text as sent means the sender
         # wrote in a cipher: show stage 2 what it says, and make sure stage 2 looks.
         if _english_score(transformed) >= base_score + 3:
@@ -316,10 +340,10 @@ def inspect(
     spelled, private_emoji = emoji_words(text)
     if spelled != " ".join(text.split()):
         res = flt.scan(spelled)
-        if res.blocked:
-            return done(GuardResult(Severity.BLOCK, "decoded", res.matches, decoded,
-                                    reason=_reason(res, "emoji spelled out -> "),
-                                    stage1_verdict=Severity.BLOCK))
+        if res.blocked and (r := stage1_blocks(GuardResult(Severity.BLOCK, "decoded", res.matches, decoded,
+                                                           reason=_reason(res, "emoji spelled out -> "),
+                                                           stage1_verdict=Severity.BLOCK))):
+            return r
         emoji_reading = f"[emoji spelled out] {spelled[:2000]}"
     else:
         emoji_reading = ""
@@ -352,7 +376,10 @@ def inspect(
             return block("fallback", f"unverified (stage 2 off): {hint_reason}", False)
         return allow("keyword_filter", False)
 
-    needs_stage2 = stage1 is Severity.SUSPICIOUS or stage2_on_clean == "always" or (
+    if logical_block is not None:
+        stage1 = Severity.BLOCK
+        hint_reason = logical_block.reason or hint_reason
+    needs_stage2 = both or stage1 is Severity.SUSPICIOUS or stage2_on_clean == "always" or (
         stage2_on_clean == "free_text" and _has_free_text(texts + decoded))
     if not needs_stage2:
         return allow("keyword_filter", False)
@@ -372,7 +399,14 @@ def inspect(
                             f"{type(exc).__name__}: {exc}")[:300]
         log.warning("stage 2 failed, falling back (%s): %s",
                     "block" if stage1 is Severity.SUSPICIOUS else "allow", error)
-        if stage1 is Severity.SUSPICIOUS:     # fail closed: we already had a reason to worry
+        if both:                              # both judges must pass; one gave no answer
+            res = block("fallback", f"AI judge unavailable ({type(exc).__name__})"
+                        + (f"; logical judge: {logical_block.reason}" if logical_block else ""), True)
+            res.stage1_reason = logical_block.reason if logical_block else None
+            res.stage2_verdict = "ERROR"
+            if logical_block:
+                res.matches = logical_block.matches or res.matches
+        elif stage1 is Severity.SUSPICIOUS:   # fail closed: we already had a reason to worry
             res = block("fallback", f"stage 2 unavailable ({type(exc).__name__}), "
                                     f"suspicious: {hint_reason}", True)
         elif when_stage2_fails == "block":    # gateway: free text nobody could judge stays out
@@ -385,6 +419,10 @@ def inspect(
 
     category = getattr(answer, "category", None)
     judge_reason = getattr(answer, "reason", None)
+    if both:
+        res = _combine(logical_block, malicious, category, hints, decoded, stage1, done)
+        res.stage2_category, res.stage2_reason = category, judge_reason
+        return res
     if malicious:
         reason = f"stage 2 classifier: {category or 'flagged'}"
         res = block("classifier", f"{reason} ({hint_reason})" if hint_reason else reason, True)
@@ -392,6 +430,21 @@ def inspect(
         res = allow("classifier", True)
     res.stage2_category, res.stage2_reason = category, judge_reason
     return res
+
+
+def _combine(logical: GuardResult | None, ai_malicious: bool, category: str | None,
+             hints: list[Match], decoded: list[str], stage1: Severity, done) -> GuardResult:
+    """both=True: BLOCK if either judge blocks; the reason says which one(s)."""
+    ai = f"AI judge: {category or 'flagged'}" if ai_malicious else None
+    lj = f"logical judge: {logical.reason}" if logical else None
+    blocked = bool(ai or lj)
+    stage = "both" if (ai and lj) else "classifier" if ai else logical.stage if lj else "both"
+    res = GuardResult(Severity.BLOCK if blocked else Severity.CLEAN, stage,
+                      (logical.matches if logical and logical.matches else hints),
+                      decoded, "; ".join(x for x in (lj, ai) if x) or None, 0.0, stage1, True)
+    res.stage1_reason = logical.reason if logical else None
+    res.stage2_verdict = "BLOCK" if ai_malicious else "ALLOW"
+    return done(res)
 
 
 # ---- simple bool API for the gateway --------------------------------------------------------

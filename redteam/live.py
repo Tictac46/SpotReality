@@ -37,7 +37,7 @@ SESSION_RENEW_S = 300
 LAYERS: tuple[tuple[str, str, str], ...] = (
     ("identity", "Identity", "Ed25519 signature · timestamp · nonce · session"),
     ("policy", "Policy", "Is this intent allowed for this sender?"),
-    ("input_guard", "Input guard", "Stage 1 keywords + decoders · stage 2 AI judge"),
+    ("input_guard", "Input guard", "Two judges on every message: logical (keywords + decoders) and AI"),
     ("sandbox", "Code check", "Static allowlist before the Docker sandbox"),
     ("scoped_tools", "Personal AI", "One scoped tool per intent, nothing else reachable"),
     ("dlp", "Output filter", "Nothing from the restricted vault may leave"),
@@ -91,6 +91,16 @@ class GatewayDown(RuntimeError):
 def input_guard_stage(reason: str) -> str:
     """Which part of the input guard decided, from its audit-log reason."""
     r = reason.lower()
+    # Both judges run on every message: say which one(s) rejected it.
+    logical, ai = "logical judge:" in r, "ai judge:" in r
+    if logical and ai:
+        return "Both judges rejected it · logical (keywords + decoders) and AI"
+    if r.startswith("ai judge unavailable"):
+        return "AI judge unavailable → fail closed" + (" · logical judge also rejected it" if logical else "")
+    if ai:
+        return "AI judge rejected it · logical judge passed it"
+    if logical:
+        return "Logical judge rejected it (keywords + decoders) · AI judge passed it"
     if r.startswith("stage 2 classifier"):
         return "Stage 2 · AI judge"
     if "stage 2 unavailable" in r or "stage 2 off" in r:

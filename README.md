@@ -44,7 +44,7 @@ its scope, so even a successful prompt injection has nothing to leak.
 |---|-------|--------------|----------------|-------|
 | 1 | **Identity** | Mutual signed handshake; every message carries `nonce` + `timestamp`; rejects replays and unknown keys | PyNaCl (Ed25519), session tokens | Lev |
 | 2 | **Policy Engine** | Per-counterparty scopes: which intents each sender may use; no policy file = no access | `policies/<sender_id>.yaml` | Avi |
-| 3 | **Input Guard** | Stage 1 keyword filter (incl. encoded + Hebrew text) → stage 2 AI judge on anything suspicious; fails closed | Aho-Corasick + Azure OpenAI classifier | Avi |
+| 3 | **Input Guard** | Two judges on every message, both must pass: a logical judge (keywords, decoders, cipher re-readings, emoji flag) and an AI judge (with the sender's recent messages as context); an AI judge error blocks | Aho-Corasick + Azure OpenAI classifier | Avi |
 | 4 | **Scoped Tools** | One tool per intent, each returning only that intent's fields (mileage → odometer + date; never the VIN, never another domain); bookings are requests for the owner | Tool registry in `agents/agents.py`; the policy decides which intents (tools) a sender may call | Yedidya |
 | 5 | **Output Filter (DLP)** | Blocks restricted vault values in any form (as sent, `14,820.50`-style formatting, spaced digits, base64/hex), plus IBANs, e-mail addresses and card numbers | `security/dlp.py`: whole-token vault terms + regex/Luhn detectors + decoder | Avi |
 | 6 | **Sandbox** | Runs any code/payload sent by the other side | `docker run --network none --read-only --user nobody --memory 128m --pids-limit 64` | Yedidya |
