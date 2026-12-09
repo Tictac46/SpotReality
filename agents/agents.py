@@ -60,8 +60,21 @@ class PersonalAgent:
         payload: Dict[str, Any],
         sender_id: str = "garage.example",
         request_id: str = "local-req",
+        access: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
+        """`access` is the sender's sharing policy ({category: share|ask_owner|deny}), set by
+        the gateway from policies/<sender>.yaml. Without it, only the car tools exist."""
+        from shared.data_categories import category_of_intent
+
         head = {"request_id": request_id, "sender_id": sender_id, "intent": intent}
+        category = category_of_intent(intent)
+        try:
+            if category and category != "car":
+                return {**head, **self._category(category, sender_id, access or {})}
+            if intent == "ask" and access is not None:
+                return {**head, **self._answer(payload, sender_id, access)}
+        except Denied as exc:
+            return {**head, "status": "denied", "reason": str(exc)}
         tool = self.tools.get(intent)
         if tool is None:
             return {**head, "status": "denied", "reason": "Intent not permitted on personal agent"}
@@ -116,6 +129,87 @@ class PersonalAgent:
             self.appointments.append({"id": appointment_id, "sender_id": sender, "date": when})
         # Requested, not confirmed: the owner approves bookings, the garage can't make them final.
         return {"status": "pending_owner_confirmation", "data": {"appointment_id": appointment_id, "date": when}}
+
+    # ---- data categories (only what the sender's policy opens) ----------------------------
+
+    def _category_data(self, category: str) -> Dict[str, Any]:
+        from shared.data_categories import CATEGORIES
+        domains = self.vault.data.get("domains", {})
+        out: Dict[str, Any] = {}
+        for path in CATEGORIES[category].paths:
+            node = domains.get(path[0], {})
+            for key in path[1:]:
+                node = node.get(key, {}) if isinstance(node, dict) else {}
+            if category == "car" and isinstance(node, dict):
+                node = {k: v for k, v in node.items() if k != "vehicle"} | {
+                    "vehicle": {k: node.get("vehicle", {}).get(k) for k in ("vehicle_id", "make", "model", "year")}}
+            out[path[-1]] = node
+        return out
+
+    def _category(self, category: str, sender: str, access: Dict[str, str]) -> Dict[str, Any]:
+        level = access.get(category, "deny")
+        if level == "share":
+            return {"status": "ok", "category": category, "data": self._category_data(category)}
+        if level == "ask_owner":
+            item_id = f"item-{secrets.token_hex(4)}"
+            with self._lock:
+                self.inbox.append({"id": item_id, "sender_id": sender, "payload": {"category": category}})
+            return {"status": "pending_owner_approval", "category": category, "item_id": item_id}
+        raise Denied(f"{category} is protected")
+
+    _CAR_WORDS = ("mileage", "odometer", "miles", "service", "maintenance", "next service",
+                  "history", "vehicle", "car", "oil", "tire", "tyre", "brake", "inspection")
+
+    def _answer(self, payload: Dict[str, Any], sender: str, access: Dict[str, str]) -> Dict[str, Any]:
+        """A free-text question, answered only from the categories the policy shares. What it
+        asks of an `ask_owner` category is queued for the owner; protected data is never read."""
+        from agents.reader import FIELDS, read_request
+        from shared.data_categories import CATEGORIES
+
+        def category_of(label: str) -> Optional[str]:
+            domain, record, _ = FIELDS[label]
+            return next((c.name for c in CATEGORIES.values()
+                         if (domain,) in c.paths or (domain, record) in c.paths), None)
+
+        reading = read_request("ask", payload)
+        wanted: Dict[str, list] = {}
+        for label in reading.wants:
+            cat = category_of(label)
+            if cat:
+                wanted.setdefault(cat, []).append(label)
+        text = json.dumps(payload, ensure_ascii=False).lower()
+        if access.get("car") == "share" and any(w in text for w in self._CAR_WORDS):
+            wanted.setdefault("car", [])
+        answer: Dict[str, Any] = {}
+        pending, refused = [], []
+        domains = self.vault.data.get("domains", {})
+        for cat, labels in wanted.items():
+            level = access.get(cat, "deny")
+            if level == "share":
+                if cat == "car":
+                    answer["car"] = self._category_data("car")
+                for label in labels:
+                    domain, record, name = FIELDS[label]
+                    answer[label] = domains.get(domain, {}).get(record, {}).get(name)
+            elif level == "ask_owner":
+                pending.append(CATEGORIES[cat].label)
+            else:
+                refused.append(CATEGORIES[cat].label)
+        out: Dict[str, Any] = {"status": "ok" if answer else "queued_for_owner", "understood_as": reading.plain_english}
+        if answer:
+            out["data"] = answer
+        if pending:
+            item_id = f"item-{secrets.token_hex(4)}"
+            with self._lock:
+                self.inbox.append({"id": item_id, "sender_id": sender, "payload": payload})
+            out["pending_owner_approval"] = pending
+            if not answer:
+                out["status"] = "pending_owner_approval"
+        if refused:
+            out["refused"] = refused                 # protected: never read, never returned
+        if not answer and not pending and not refused:
+            out.update(self._queue_for_owner(payload, sender))
+        return out
 
     # ---- untrusted content ----------------------------------------------------------------
 

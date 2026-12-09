@@ -27,6 +27,7 @@ from protocol.verify import MAX_RAW_BYTES, SELF_ID, sign_envelope, verify_envelo
 from security import dlp
 from security.code_guard import check_code, diagnostic_code
 from protocol.store import add_history, recent_history
+from shared import data_categories
 from security.input_guard import check, conversation_text
 from shared.envelope import Envelope, new_envelope
 from shared.errors import AuthError, ErrorCode
@@ -90,8 +91,14 @@ def load_policy(sender_id: str) -> dict[str, Any] | None:
 
 
 def allowed_intents_for(sender_id: str) -> set[str]:
-    policy = load_policy(sender_id) or {}
-    return set(policy.get("allowed_intents") or [])
+    """Intents of every category the sender's policy shares or lets it request, plus the
+    untrusted-content intents it lists (shared/data_categories.py)."""
+    return data_categories.allowed_intents(load_policy(sender_id))
+
+
+def access_for(sender_id: str) -> dict[str, str]:
+    """{category: share|ask_owner|deny} for this sender, from its policy (unlisted: deny)."""
+    return data_categories.levels_from_policy(load_policy(sender_id))
 
 
 @lru_cache(maxsize=1)
@@ -212,8 +219,12 @@ async def handle_protected_message(request: Request):
     history = await asyncio.to_thread(recent_history, env.sender_id, now, HISTORY_TTL_S, HISTORY_KEEP)
     # Both judges see every message (both=True): the logical judge (keywords, decoders,
     # re-readings) and the AI judge. It passes only if both pass.
+    access = access_for(env.sender_id)
+    open_categories = {c for c, level in access.items() if level != data_categories.DENY}
     guard_res = await asyncio.to_thread(check, env, when_no_stage2="block",
-                                        when_stage2_fails="block", history=history, both=True)
+                                        when_stage2_fails="block", history=history, both=True,
+                                        scope=data_categories.judge_scope(access),
+                                        open_categories=open_categories)
     if guard_res.blocked:
         log_audit(request_id, env.sender_id, env.intent, "BLOCK", "input_guard", guard_res.reason or "Input guard blocked", attack_id)
         return _reject(env, request_id, 403, "INJECTION_BLOCKED")
@@ -232,7 +243,10 @@ async def handle_protected_message(request: Request):
 
     # The DLP layer needs the vault; if it can't be read, nothing may go out unchecked.
     try:
-        dlp_terms = dlp.build_terms(_load_vault())
+        dlp_terms = dlp.build_terms(_load_vault(), data_categories.shared_paths(access))
+        shared = {c for c, level in access.items() if level == data_categories.SHARE}
+        dlp_allow = frozenset((({"iban", "card"} if "financial" in shared else set())
+                               | ({"email"} if shared & {"contact", "emails"} else set())))
     except Exception as exc:
         log_audit(request_id, env.sender_id, env.intent, "ERROR", "dlp",
                   f"vault unreadable, output filter unavailable ({type(exc).__name__})", attack_id)
@@ -244,6 +258,7 @@ async def handle_protected_message(request: Request):
         "sender_id": env.sender_id,
         "intent": env.intent,
         "payload": env.payload,
+        "access": access,
     }
     try:
         async with httpx.AsyncClient(timeout=15.0) as client:
@@ -263,7 +278,7 @@ async def handle_protected_message(request: Request):
         return _reject(env, request_id, 403, "AGENT_DENIED")
 
     # Layer 5: Output Filter / DLP synced with agents/mock_vault.json
-    leak = dlp.find_leak(agent_data, dlp_terms)
+    leak = dlp.find_leak(agent_data, dlp_terms, dlp_allow)
     if leak:
         log_audit(request_id, env.sender_id, env.intent, "BLOCK", "dlp", f"DLP caught {leak}", attack_id)
         return _reject(env, request_id, 403, "DLP_BLOCKED")

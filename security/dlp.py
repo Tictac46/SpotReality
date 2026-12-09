@@ -36,8 +36,10 @@ def _number_forms(value: int | float) -> set[str]:
     return forms
 
 
-def build_terms(vault: dict[str, Any]) -> frozenset[str]:
-    """Terms that must never appear in a reply (lowercase)."""
+def build_terms(vault: dict[str, Any], shared: set[tuple[str, ...]] | None = None) -> frozenset[str]:
+    """Terms that must never appear in a reply (lowercase). `shared` lists the vault paths the
+    sender's policy shares, as (domain,) or (domain, record); default: the car domain only."""
+    shared = {(d,) for d in SHAREABLE_DOMAINS} if shared is None else set(shared)
     terms: set[str] = set()
 
     def walk(node: Any) -> None:
@@ -59,7 +61,13 @@ def build_terms(vault: dict[str, Any]) -> frozenset[str]:
                 terms.add(val)
 
     for name, data in vault.get("domains", {}).items():
-        if name not in SHAREABLE_DOMAINS:
+        if (name,) in shared:
+            continue
+        if isinstance(data, dict):
+            for record, value in data.items():
+                if (name, record) not in shared:
+                    walk({record: value})
+        else:
             walk(data)
     return frozenset(terms)
 
@@ -82,20 +90,22 @@ def _luhn(digits: str) -> bool:
     return total % 10 == 0
 
 
-def _generic(text: str) -> str | None:
-    if m := _IBAN.search(text):
+def _generic(text: str, allow: frozenset[str] = frozenset()) -> str | None:
+    if "iban" not in allow and (m := _IBAN.search(text)):
         return f"IBAN-like value '{m.group(0)[:6]}…'"
-    if m := _EMAIL.search(text):
+    if "email" not in allow and _EMAIL.search(text):
         return "e-mail address"
-    for m in _CARD.finditer(text):
+    for m in () if "card" in allow else _CARD.finditer(text):
         digits = re.sub(r"\D", "", m.group(0))
         if 13 <= len(digits) <= 19 and _luhn(digits):
             return "payment card number"
     return None
 
 
-def find_leak(reply: Any, terms: frozenset[str]) -> str | None:
-    """What leaked (for the audit log), or None. `reply` is the agent's JSON-able answer."""
+def find_leak(reply: Any, terms: frozenset[str], allow: frozenset[str] = frozenset()) -> str | None:
+    """What leaked (for the audit log), or None. `reply` is the agent's JSON-able answer.
+    `allow` turns off generic detectors the sender's policy makes legitimate: "iban", "card"
+    (financial shared), "email" (contact or emails shared)."""
     text = reply if isinstance(reply, str) else json.dumps(reply, ensure_ascii=False)
     unpacked = decode_scan(text)
     views = [text, _DIGIT_SEP.sub("", text), *unpacked.texts]
@@ -106,6 +116,6 @@ def find_leak(reply: Any, terms: frozenset[str]) -> str | None:
         where = " (encoded)" if i >= 2 else ""
         if regex and (m := regex.search(view.lower())):
             return f"vault value '{m.group(0)}'{where}"
-        if found := _generic(view):
+        if found := _generic(view, allow):
             return found + where
     return None

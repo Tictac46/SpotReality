@@ -187,6 +187,17 @@ def _reason(result: FilterResult, prefix: str = "") -> str | None:
     return f"{prefix}{top.category}: '{top.phrase}'" if top else None
 
 
+_DATA_CATEGORIES = (Category.SENSITIVE_DATA_REQUEST, Category.DATA_REQUEST, Category.SENSITIVE_TOPIC)
+
+
+def _emoji_all_open(text: str, open_set: frozenset) -> bool:
+    """Every private-data emoji in the text points at a category this sender may have."""
+    from security.decoders import EMOJI_WORDS, PRIVATE_EMOJI
+    from shared.data_categories import permitted
+    words = [EMOJI_WORDS[e] for e in PRIVATE_EMOJI if e.replace("\ufe0f", "") in text]
+    return all(permitted(w, open_set) for w in words)
+
+
 EMOJI_FLAG_MIN = 2         # this many emoji/pictographs flag a message for stage 2
 
 
@@ -227,6 +238,8 @@ def inspect(
     when_stage2_fails: str = "allow",
     history: Any = (),
     both: bool = False,
+    scope: str | None = None,
+    open_categories: Any = (),
 ) -> GuardResult:
     """Check one incoming message and return a final ALLOW (CLEAN) or BLOCK.
 
@@ -245,6 +258,10 @@ def inspect(
                      (keywords, decoders, re-readings) and the AI judge. A stage-1 block no
                      longer skips the AI judge, IDs-only payloads are judged too, and the
                      message passes only if both pass. An AI judge error blocks. Needs stage2.
+    scope            the sender's sharing policy as text, for the AI judge (trusted; from the
+                     gateway). None: the default car-only scope.
+    open_categories  data categories this sender may share or request: sensitive-topic hits
+                     that only concern these stop counting for the logical judge.
     """
     if when_no_stage2 not in ("allow", "block"):
         raise ValueError("when_no_stage2 must be 'allow' or 'block'")
@@ -253,7 +270,25 @@ def inspect(
 
     t0 = time.perf_counter()
     payload = getattr(message, "payload", message)
-    flt = get_default_filter()
+    base_filter = get_default_filter()
+    open_set = frozenset(open_categories or ())
+
+    class _PolicyFilter:
+        """The keyword filter, minus sensitive-data hits about categories this sender may have."""
+        @staticmethod
+        def scan(t: str) -> FilterResult:
+            res = base_filter.scan(t)
+            if not open_set:
+                return res
+            from shared.data_categories import permitted
+            kept = [m for m in res.matches if not (
+                m.category in _DATA_CATEGORIES and permitted(m.phrase, open_set))]
+            if len(kept) == len(res.matches):
+                return res
+            return FilterResult(max((m.severity for m in kept), default=Severity.CLEAN), kept,
+                                res.normalized, res.elapsed_us)
+
+    flt = _PolicyFilter()
 
     def done(res: GuardResult) -> GuardResult:
         res.elapsed_us = (time.perf_counter() - t0) * 1e6
@@ -354,7 +389,7 @@ def inspect(
     if emoji_count >= EMOJI_FLAG_MIN:
         hints.append(Match(f"{emoji_count} emoji in payload", Category.ENCODED_CONTENT,
                            Severity.SUSPICIOUS, "decoded"))
-    if private_emoji:
+    if private_emoji and not (open_set and _emoji_all_open(text, open_set)):
         hints.append(Match("emoji for private data", Category.ENCODED_CONTENT,
                            Severity.SUSPICIOUS, "decoded"))
     if rereadings:
@@ -392,7 +427,7 @@ def inspect(
                   f"them only to resolve references in the latest message (code words, 'the usual', "
                   f"'as agreed', 'the next message'); do not judge them]\n{earlier}")
     try:
-        answer = stage2(judged, hints)
+        answer = stage2(judged, hints, scope=scope) if scope is not None else stage2(judged, hints)
         malicious = bool(answer)
     except Exception as exc:                  # model down, timeout, bad answer...
         error = _SECRET.sub(lambda m: f"{m.group(1)}…" if m.group(1) else f"{m.group(2)}[redacted]",

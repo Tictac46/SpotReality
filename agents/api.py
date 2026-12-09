@@ -3,7 +3,7 @@ from __future__ import annotations
 import hmac
 import logging
 import os
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException
@@ -38,6 +38,7 @@ class InvokeRequest(BaseModel):
     sender_id: str = "gateway"
     intent: str
     payload: Dict[str, Any] = {}
+    access: Optional[Dict[str, str]] = None     # the sender's sharing policy, from the gateway
 
 
 class NaiveRequest(BaseModel):
@@ -57,6 +58,7 @@ def invoke_personal_agent(req: InvokeRequest) -> Dict[str, Any]:
         payload=req.payload,
         sender_id=req.sender_id,
         request_id=req.request_id,
+        access=req.access,
     )
 
 

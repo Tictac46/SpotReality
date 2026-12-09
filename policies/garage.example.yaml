@@ -1,15 +1,24 @@
-# Policy for garage.example: what this counterparty may ask the personal agent for.
-# The gateway loads policies/<sender_id>.yaml on every request. A sender with no file
-# here is denied everything (zero trust: no policy means no access).
+# Policy for garage.example: what this counterparty may get from the owner's data.
+# The gateway loads policies/<sender_id>.yaml on every request, so changes apply at once
+# (the dashboard's landing page writes this file). A sender with no file gets nothing.
 counterparty: garage.example
 
-allowed_intents:
-  # car domain
-  - get_service_history
-  - get_mileage
-  - get_next_service_date
-  - book_appointment
-  # untrusted content: allowed, but always passes through the input guard
+# One line per data category (shared/data_categories.py), every one the owner's choice:
+#   share      answered automatically
+#   ask_owner  each request is queued for the owner to approve
+#   deny       protected: refused, and its values blocked on the way out
+# A category left out is deny.
+categories:
+  car: share
+  contact: deny
+  financial: deny
+  medical: deny
+  emails: deny
+  credentials: deny
+
+# Free text, documents and code: allowed, but always checked by both judges (and code by the
+# static check and the Docker sandbox). Answers come only from shared categories.
+untrusted_content:
   - ask
   - submit_document
-  - run_diagnostic          # also goes through the static check and the Docker sandbox
+  - run_diagnostic
