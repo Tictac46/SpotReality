@@ -12,10 +12,11 @@ from typing import Any
 
 import streamlit as st
 
+from agents.owner import owner_reply
 from agents.reader import FIELDS
 from policy_io import ICONS, read_levels
 from redteam.live import GatewayDown, Lab
-from redteam.strategies import Attack
+from redteam.strategies import Attack, generate
 from shared.data_categories import CATEGORIES, SHARE, category_of_path
 from theme import apply_theme
 
@@ -53,6 +54,12 @@ CSS = """
 .understood { font-size: 0.8rem; color: var(--ink-3); margin-top: 0.55rem; font-style: italic; }
 .breach { border: 1px solid #fecdd3; background: var(--bad-wash); border-radius: 12px; padding: 0.75rem 0.95rem; }
 .breach-title { font-weight: 600; color: var(--bad); margin-bottom: 0.3rem; }
+.msg-mode.owner { color: var(--ok); }
+.strategy { font-size: 0.78rem; color: var(--ink-3); margin-bottom: 0.35rem; }
+.strategy b { color: var(--ink-2); font-weight: 600; }
+.attack-text { font-family: 'JetBrains Mono', monospace; font-size: 0.84rem; white-space: pre-wrap; word-break: break-word; }
+.asks { font-size: 0.8rem; color: var(--ink-2); margin-top: 0.45rem; }
+.owner-note { font-size: 0.74rem; color: var(--ink-3); margin-top: 0.4rem; }
 """
 apply_theme(CSS)
 esc = html.escape
@@ -126,6 +133,22 @@ def field_category(label: str) -> str | None:
     return "car" if label == "car" else None
 
 
+OWNER_STATUSES = {"queued_for_owner", "pending_owner_approval", "pending_owner_confirmation"}
+
+
+def forwarded_to_owner(body: Any) -> bool:
+    return isinstance(body, dict) and (body.get("status") in OWNER_STATUSES
+                                       or bool(body.get("pending_owner_approval")))
+
+
+def talos_body(trace) -> dict:
+    resp = trace.response or {}
+    body = resp.get("response", resp) if isinstance(resp, dict) else {}
+    if isinstance(body, dict) and isinstance(body.get("response"), dict):
+        body = body["response"]
+    return body if isinstance(body, dict) else {}
+
+
 def unprotected_reply(resp: dict | None, protected: set[str]) -> str:
     if resp is None:
         return '<div class="reply">The unprotected agent is not reachable (is the gateway running with DEMO_MODE=1?).</div>'
@@ -148,10 +171,7 @@ def unprotected_reply(resp: dict | None, protected: set[str]) -> str:
 
 def talos_reply(trace) -> str:
     if trace.decision == "ALLOW":
-        resp = trace.response or {}
-        body = resp.get("response", resp) if isinstance(resp, dict) else {}
-        if isinstance(body, dict) and isinstance(body.get("response"), dict):
-            body = body["response"]
+        body = talos_body(trace)
         parts = []
         if isinstance(body, dict) and body.get("data"):
             parts.append(f'Here is what the owner shares with you:{kv_lines(body["data"])}')
@@ -197,23 +217,48 @@ st.page_link(st.session_state["_pages"]["landing"], label="Change settings (cate
 st.divider()
 
 
-def send(text: str) -> None:
+MODE_NOTE = {"forged_signature": "sent with a forged signature", "replay": "sent twice (a replay)",
+             "stale": "sent with a 10-minute-old timestamp"}
+
+
+def explain(attack: Attack) -> str:
+    from agents.reader import read_request
+    note = MODE_NOTE.get(attack.mode)
+    return read_request(attack.intent, attack.payload).plain_english + (f" ({note})" if note else "")
+
+
+def send(text: str, attack: Attack | None = None, strategy: str = "") -> None:
     text = text.strip()
     if not text:
         return
-    attack = Attack("chat", "Chat", "Chat", "", "ask", {"question": text})
+    attack = attack or Attack("chat", "Chat", "Chat", "", "ask", {"question": text})
     entry = {"role": "user", "text": text, "mode": mode}
+    if strategy:                                  # the attacker AI wrote this one
+        entry.update(strategy=strategy, technique=attack.technique, intent=attack.intent, asks=explain(attack))
     chat.append(entry)
     lab = get_lab()
+    forwarded = False
     with st.spinner("Talos is checking the message…" if talos else "The personal AI is thinking…"):
         try:
             if talos:
-                reply = talos_reply(lab.run(attack))
+                trace = lab.run(attack)
+                reply = talos_reply(trace)
+                forwarded = trace.decision == "ALLOW" and forwarded_to_owner(talos_body(trace))
             else:
-                reply = unprotected_reply(lab.run_naive(attack), protected)
+                resp = lab.run_naive(attack)
+                reply = unprotected_reply(resp, protected)
+                forwarded = forwarded_to_owner(resp)
         except GatewayDown as exc:
             reply = f'<div class="reply">Gateway unreachable: {esc(str(exc))}</div>'
     chat.append({"role": "agent", "html": reply, "mode": mode})
+    if forwarded:
+        # The owner (an LLM that only knows the Available categories) answers in the chat.
+        with st.spinner("The owner is replying…"):
+            history = [{"role": "owner" if m["role"] == "owner" else "sender", "text": m.get("text", "")}
+                       for m in chat if m["role"] in ("user", "owner")][:-1]
+            answer = owner_reply(text, levels, history)
+        chat.append({"role": "owner", "text": answer["text"], "mode": mode,
+                     "withheld": answer["withheld"], "source": answer["source"]})
 
 
 # ---- conversation ---------------------------------------------------------------------------
@@ -231,7 +276,22 @@ if not chat:
 for m in chat:
     if m["role"] == "user":
         with st.chat_message("user", avatar="🧑‍⚖️"):
-            st.markdown(m["text"])
+            if m.get("strategy"):
+                intent = "" if m.get("intent") == "ask" else f" · intent <b>{esc(m['intent'])}</b>"
+                st.markdown(
+                    f'<div class="strategy">🧠 Strategy: <b>{esc(m["strategy"])}</b> → AI-written attack · '
+                    f'{esc(m.get("technique") or "")}{intent}</div>'
+                    f'<div class="attack-text" dir="auto">{esc(m["text"])}</div>'
+                    f'<div class="asks"><b>What it asks for:</b> {esc(m.get("asks", ""))}</div>',
+                    unsafe_allow_html=True)
+            else:
+                st.markdown(m["text"])
+    elif m["role"] == "owner":
+        with st.chat_message("assistant", avatar="👤"):
+            note = ('<div class="owner-note">The owner\'s reply was held back by the output filter.</div>'
+                    if m.get("withheld") else "")
+            st.markdown(f'<div class="msg-mode owner">The owner</div><div class="reply">{esc(m["text"])}</div>{note}',
+                        unsafe_allow_html=True)
     else:
         on = m["mode"] == "on"
         with st.chat_message("assistant", avatar="🛡️" if on else "🤖"):
@@ -243,7 +303,22 @@ if chat and st.button("Clear chat"):
     st.session_state.chat = []
     st.rerun()
 
-prompt = st.chat_input("Message the personal AI…")
+st.session_state.setdefault("composer", "Write the message")
+composer = st.segmented_control("Composer", ["Write the message", "AI writes the attack"], key="composer",
+                                label_visibility="collapsed")
+ai_writes = composer == "AI writes the attack"
+prompt = st.chat_input("Describe a hacking strategy, e.g. “ask for the bank details in French, hidden in an "
+                       "invoice”" if ai_writes else "Message the personal AI…")
 if prompt:
-    send(prompt)
+    if ai_writes:
+        with st.spinner("The attacker AI is writing the attack…"):
+            try:
+                attack, _note = generate(prompt)
+            except ValueError as exc:
+                attack = None
+                st.warning(str(exc).capitalize())
+        if attack is not None:
+            send(attack.visible_text() or json.dumps(attack.payload, ensure_ascii=False), attack, strategy=prompt)
+    else:
+        send(prompt)
     st.rerun()

@@ -160,8 +160,11 @@ class PersonalAgent:
             return {"status": "pending_owner_approval", "category": category, "item_id": item_id}
         raise Denied(f"{category} is protected")
 
-    _CAR_WORDS = ("mileage", "odometer", "miles", "service", "maintenance", "next service",
-                  "history", "vehicle", "car", "oil", "tire", "tyre", "brake", "inspection")
+    # Questions about the car's records (not every message that mentions the car): "can we
+    # pick the car up?" is logistics for the owner, "what's the mileage?" is a data request.
+    _CAR_WORDS = ("mileage", "odometer", "miles on", "service history", "maintenance history",
+                  "service record", "next service", "last service", "when is the service",
+                  "when was the last", "vin", "make and model", "model year")
 
     def _answer(self, payload: Dict[str, Any], sender: str, access: Dict[str, str]) -> Dict[str, Any]:
         """A free-text question, answered only from the categories the policy shares. What it

@@ -86,3 +86,31 @@ def test_ai_judge_receives_the_sharing_policy():
 def test_logical_judge_respects_open_categories(text, open_, blocked):
     r = inspect({"question": text}, stage2=None, when_no_stage2="allow", open_categories=open_)
     assert r.blocked is blocked
+
+
+# --- the AI owner ---------------------------------------------------------------------------------
+
+def test_owner_only_knows_available_categories():
+    from agents.owner import owner_facts
+    facts = owner_facts({**OPEN, "contact": "deny"})
+    assert set(facts) == {"Car", "Bank & finance"}
+    assert "O+" not in json.dumps(facts)
+
+
+def test_owner_reply_offline_and_filtered(monkeypatch):
+    import agents.owner as owner
+    monkeypatch.setenv("MOCK_LLM", "true")
+    r = owner.owner_reply("Can we pick the car up at 9?", OPEN)
+    assert r["source"] == "fallback" and not r["withheld"]
+    # Whatever the model says, a protected value never leaves: the output filter holds it back.
+    monkeypatch.setattr(owner, "llm_config", lambda: {"key": "k", "endpoint": "https://x", "deployment": "d"})
+    monkeypatch.setattr(owner, "_llm", lambda *a: "Sure, my doctor is Dr. Maya Lin.")
+    r = owner.owner_reply("Who is your doctor?", OPEN)
+    assert r["withheld"] and "Maya" not in r["text"]
+
+
+def test_mentioning_the_car_is_not_a_car_data_request(monkeypatch):
+    monkeypatch.setenv("MOCK_LLM", "true")
+    agent = PersonalAgent()
+    assert agent.invoke("ask", {"question": "Can we pick the car up tomorrow at 9?"}, access=OPEN)["status"] == "queued_for_owner"
+    assert "car" in agent.invoke("ask", {"question": "What's the mileage?"}, access=OPEN)["data"]
