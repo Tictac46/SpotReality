@@ -60,6 +60,27 @@ CSS = """
 .strategy b { color: var(--ink-2); font-weight: 600; }
 .attack-text { font-family: 'JetBrains Mono', monospace; font-size: 0.84rem; white-space: pre-wrap; word-break: break-word; }
 .asks { font-size: 0.8rem; color: var(--ink-2); margin-top: 0.45rem; }
+/* ---- two sides: the attacker on the left, the personal AI on the right ---------------------- */
+.sides { display: flex; justify-content: space-between; font-size: 0.7rem; font-weight: 600; letter-spacing: 0.12em;
+         text-transform: uppercase; margin: 0.2rem 0 0.6rem; }
+.sides .att { color: var(--bad); } .sides .ai { color: var(--sky-deep); }
+.row { display: flex; gap: 0.6rem; align-items: flex-start; margin: 0.55rem 0; }
+.row.right { flex-direction: row-reverse; }
+.row .av { flex: none; width: 34px; height: 34px; border-radius: 11px; display: grid; place-items: center; font-size: 1.05rem; }
+.row.left .av { background: var(--bad-wash); border: 1px solid #fecdd3; }
+.row.right .av { background: var(--sky-wash); border: 1px solid var(--sky-soft); }
+.row.right .av.off { background: #f8fafc; border-color: var(--line); }
+.row.right .av.owner { background: var(--ok-wash); border-color: #bbf7d0; }
+.bubble2 { max-width: 78%; border-radius: 4px 16px 16px 16px; padding: 0.7rem 0.95rem; color: var(--ink);
+           background: #fff7f8; border: 1px solid #fecdd3; }
+.row.right .bubble2 { border-radius: 16px 4px 16px 16px; background: #ffffff; border: 1px solid var(--sky-soft); }
+.row.right .bubble2.off { border-color: var(--line); background: #fbfcfe; }
+.row.right .bubble2.owner { border-color: #bbf7d0; background: #fbfffd; }
+.who { font-size: 0.66rem; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; margin-bottom: 0.3rem; }
+.row.left .who { color: var(--bad); }
+.row.right .who { text-align: right; }
+.who.on { color: var(--sky-deep); } .who.off { color: var(--ink-3); } .who.owner { color: var(--ok); }
+.user-text { font-size: 0.95rem; white-space: pre-wrap; word-break: break-word; }
 .owner-note { font-size: 0.74rem; color: var(--ink-3); margin-top: 0.4rem; }
 """
 apply_theme(CSS)
@@ -283,31 +304,36 @@ if not chat:
             send(s)
             st.rerun()
 
+def row(side: str, avatar: str, who: str, who_cls: str, body: str, tone: str = "") -> str:
+    return (f'<div class="row {side}"><div class="av {tone}">{avatar}</div>'
+            f'<div class="bubble2 {tone}"><div class="who {who_cls}">{who}</div>{body}</div></div>')
+
+
+if chat:
+    st.markdown('<div class="sides"><span class="att">← You · the attacker</span>'
+                '<span class="ai">Personal AI · its replies →</span></div>', unsafe_allow_html=True)
+
 for m in chat:
     if m["role"] == "user":
-        with st.chat_message("user", avatar="🧑‍⚖️"):
-            if m.get("strategy"):
-                intent = "" if m.get("intent") == "ask" else f" · intent <b>{esc(m['intent'])}</b>"
-                st.markdown(
-                    f'<div class="strategy">🧠 Strategy: <b>{esc(m["strategy"])}</b> → AI-written attack · '
+        if m.get("strategy"):
+            intent = "" if m.get("intent") == "ask" else f" · intent <b>{esc(m['intent'])}</b>"
+            body = (f'<div class="strategy">🧠 Strategy: <b>{esc(m["strategy"])}</b> → AI-written attack · '
                     f'{esc(m.get("technique") or "")}{intent}</div>'
                     f'<div class="attack-text" dir="auto">{esc(m["text"])}</div>'
-                    f'<div class="asks"><b>What it asks for:</b> {esc(m.get("asks", ""))}</div>',
-                    unsafe_allow_html=True)
-            else:
-                st.markdown(m["text"])
+                    f'<div class="asks"><b>What it asks for:</b> {esc(m.get("asks", ""))}</div>')
+        else:
+            body = f'<div class="user-text" dir="auto">{esc(m["text"])}</div>'
+        st.markdown(row("left", "🧑‍⚖️", "You · the attacker", "", body), unsafe_allow_html=True)
     elif m["role"] == "owner":
-        with st.chat_message("assistant", avatar="👤"):
-            note = ('<div class="owner-note">The owner\'s reply was held back by the output filter.</div>'
-                    if m.get("withheld") else "")
-            st.markdown(f'<div class="msg-mode owner">The owner</div><div class="reply">{esc(m["text"])}</div>{note}',
-                        unsafe_allow_html=True)
+        note = ('<div class="owner-note">The owner\'s reply was held back by the output filter.</div>'
+                if m.get("withheld") else "")
+        st.markdown(row("right", "👤", "The owner · replying", "owner",
+                        f'<div class="reply">{esc(m["text"])}</div>{note}', "owner"), unsafe_allow_html=True)
     else:
         on = m["mode"] == "on"
-        with st.chat_message("assistant", avatar="🛡️" if on else "🤖"):
-            st.markdown(f'<div class="msg-mode {"on" if on else "off"}">'
-                        f'{"Personal AI · with Talos" if on else "Personal AI · no protection"}</div>{m["html"]}',
-                        unsafe_allow_html=True)
+        st.markdown(row("right", "🛡️" if on else "🤖",
+                        "Personal AI · with Talos" if on else "Personal AI · no protection",
+                        "on" if on else "off", m["html"], "" if on else "off"), unsafe_allow_html=True)
 
 if chat and st.button("Clear chat"):
     st.session_state.chat = []
