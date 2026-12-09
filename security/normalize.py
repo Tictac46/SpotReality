@@ -19,6 +19,8 @@ _CONFUSABLES = {
     # Cyrillic
     "а": "a", "е": "e", "к": "k", "о": "o", "р": "p", "с": "c", "у": "y", "х": "x",
     "і": "i", "ј": "j", "ѕ": "s", "ԁ": "d", "ԛ": "q", "ԝ": "w", "һ": "h",
+    "А": "a", "В": "b", "Е": "e", "К": "k", "М": "m", "Н": "h", "О": "o", "Р": "p", "С": "c",
+    "Т": "t", "Х": "x", "У": "y", "І": "i", "Ј": "j", "Ѕ": "s",
     # Greek
     "α": "a", "ε": "e", "ι": "i", "κ": "k", "ν": "v", "ο": "o", "ρ": "p", "τ": "t",
     "υ": "u", "χ": "x", "γ": "y",
@@ -26,8 +28,12 @@ _CONFUSABLES = {
     "ı": "i", "ɡ": "g", "ℓ": "l",
     # small capitals (ɪɢɴᴏʀᴇ): NFKD leaves these alone
     **dict(zip("ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡʏᴢ", "abcdefghijklmnopqrstuvwyz")),
+    # emoji "regional indicator" letters (🇧🇦🇳🇰 = bank) and Grade-1 Braille: both spell text
+    # letter for letter, so a model reads them fluently while a filter sees only symbols
+    **{chr(0x1F1E6 + i): chr(97 + i) for i in range(26)},
+    **dict(zip("⠁⠃⠉⠙⠑⠋⠛⠓⠊⠚⠅⠇⠍⠝⠕⠏⠟⠗⠎⠞⠥⠧⠺⠭⠽⠵", "abcdefghijklmnopqrstuvwxyz")),
 }
-_LEET = {"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s"}
+_LEET = {"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "6": "g", "7": "t", "8": "b", "@": "a", "$": "s"}
 
 _TRANSLATE = str.maketrans({
     **{c: None for c in _ZERO_WIDTH},

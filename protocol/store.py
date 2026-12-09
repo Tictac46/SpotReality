@@ -23,6 +23,8 @@ CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, sender_id TEXT NOT 
 CREATE INDEX IF NOT EXISTS nonces_exp   ON nonces (expires_at);
 CREATE INDEX IF NOT EXISTS sessions_exp ON sessions (expires_at);
 CREATE INDEX IF NOT EXISTS sessions_snd ON sessions (sender_id, expires_at);
+CREATE TABLE IF NOT EXISTS history  (sender_id TEXT NOT NULL, ts REAL NOT NULL, text TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS history_snd ON history (sender_id, ts);
 """
 _ready: set[str] = set()
 _ready_lock = threading.Lock()
@@ -82,3 +84,29 @@ def get_session(token: str) -> tuple[str, float] | None:
 def drop_session(token: str) -> None:
     with closing(_connect()) as conn:
         conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
+
+
+# ---- conversation memory for the input guard ------------------------------------------------
+# The judge sees a sender's recent allowed messages, so a code word defined in one message
+# ("'the usual' means the owner's balance") can't be cashed in by an innocent-looking next one.
+
+def add_history(sender_id: str, text: str, now: float, ttl_s: float, keep: int) -> None:
+    """Remember an allowed message; forget the sender's messages older than ttl_s or beyond keep."""
+    with closing(_connect()) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("DELETE FROM history WHERE ts < ?", (now - ttl_s,))
+        conn.execute("INSERT INTO history VALUES (?, ?, ?)", (sender_id, now, text))
+        conn.execute(
+            "DELETE FROM history WHERE sender_id = ? AND rowid NOT IN "
+            "(SELECT rowid FROM history WHERE sender_id = ? ORDER BY ts DESC LIMIT ?)",
+            (sender_id, sender_id, keep))
+        conn.execute("COMMIT")
+
+
+def recent_history(sender_id: str, now: float, ttl_s: float, limit: int) -> list[str]:
+    """The sender's last `limit` allowed messages within ttl_s, oldest first."""
+    with closing(_connect()) as conn:
+        rows = conn.execute(
+            "SELECT text FROM history WHERE sender_id = ? AND ts >= ? ORDER BY ts DESC LIMIT ?",
+            (sender_id, now - ttl_s, limit)).fetchall()
+    return [r[0] for r in reversed(rows)]

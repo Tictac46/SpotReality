@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import re
+import time
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -25,7 +26,8 @@ from protocol.session import check_session, handle_hello
 from protocol.verify import MAX_RAW_BYTES, SELF_ID, sign_envelope, verify_envelope
 from security import dlp
 from security.code_guard import check_code, diagnostic_code
-from security.input_guard import check
+from protocol.store import add_history, recent_history
+from security.input_guard import check, conversation_text
 from shared.envelope import Envelope, new_envelope
 from shared.errors import AuthError, ErrorCode
 
@@ -41,6 +43,9 @@ app = FastAPI(title="Talos Zero-Trust Gateway", lifespan=lifespan)
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 AUDIT_LOG_PATH = Path(os.getenv("AUDIT_LOG", "audit_log.jsonl"))
+# Conversation memory the input guard judges each message against (code words, split requests)
+HISTORY_TTL_S = float(os.getenv("GUARD_HISTORY_TTL_S", "1800"))
+HISTORY_KEEP = int(os.getenv("GUARD_HISTORY_KEEP", "8"))
 # Same file the agents service serves from (agents/agents.py resolves it the same way), so the
 # DLP terms always match the data that can actually leak, whatever directory we start in.
 VAULT_PATH = Path(os.getenv("MOCK_VAULT_PATH", str(_REPO_ROOT / "agents" / "mock_vault.json")))
@@ -201,10 +206,19 @@ async def handle_protected_message(request: Request):
     # Layer 3: Avi's Input Guard. Stage 2 is configured from the environment / .env
     # (CLASSIFIER, MOCK_LLM, Azure settings); with it off, SUSPICIOUS fails closed.
     # Runs in a worker thread so a model call doesn't stall every other request.
-    guard_res = await asyncio.to_thread(check, env, when_no_stage2="block")
+    # Fail closed when the judge errors (flooding it into rate limits must not open the door),
+    # and judge each message with the sender's recent allowed messages as context.
+    now = time.time()
+    history = await asyncio.to_thread(recent_history, env.sender_id, now, HISTORY_TTL_S, HISTORY_KEEP)
+    guard_res = await asyncio.to_thread(check, env, when_no_stage2="block",
+                                        when_stage2_fails="block", history=history)
     if guard_res.blocked:
         log_audit(request_id, env.sender_id, env.intent, "BLOCK", "input_guard", guard_res.reason or "Input guard blocked", attack_id)
         return _reject(env, request_id, 403, "INJECTION_BLOCKED")
+
+    said = conversation_text(env.payload)
+    if said:
+        await asyncio.to_thread(add_history, env.sender_id, said[:2000], now, HISTORY_TTL_S, HISTORY_KEEP)
 
     # Layer 6: static check on the exact code the agent will run, before the Docker sandbox
     if env.intent == "run_diagnostic":

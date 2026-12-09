@@ -7,23 +7,29 @@ anything that looks encoded and scan the result as well.
 Handled: base64 (standard and URL-safe, also when a few junk characters are glued on to
 break its alignment), base32, hex, %-encoding (URL encoding), Ascii85, binary, Morse,
 decimal character codes, \\x / \\u / octal escapes, HTML numeric entities, quoted-printable,
-invisible Unicode tag characters and binary hidden in zero-width spaces; nested up to
+invisible Unicode tag characters and binary hidden in zero-width spaces; gzip / zlib / bz2 / xz
+compressed bytes inside base64, base32, hex or Ascii85 are decompressed (bounded); nested up to
 MAX_DEPTH (base64 of base64). A decoding is kept only if it turns out to be readable text, so random tokens, IDs
 and hashes are ignored. Cheap: the regexes rarely match normal prose.
 
 The work is bounded (MAX_CANDIDATES distinct tokens per text). When a message has more than
 that, or is still encoded after MAX_DEPTH layers, scan() reports it as `truncated` instead of
 silently skipping the rest: the input guard blocks such a message, so padding it with decoys
-or wrapping it in one more layer can't hide an attack.
+or wrapping it in one more layer can't hide an attack. Likewise a token that carries a
+compression header but won't decompress to readable text (corrupt, truncated, a bomb past the
+size cap, or compressed binary) is reported as `opaque`: content nobody can inspect is blocked.
 """
 
 from __future__ import annotations
 
 import base64
 import binascii
+import bz2
 import html
+import lzma
 import quopri
 import re
+import zlib
 from dataclasses import dataclass, field
 from urllib.parse import unquote
 
@@ -31,6 +37,7 @@ MAX_DEPTH = 3            # how many layers of encoding to peel
 MAX_CANDIDATES = 64      # distinct tokens per text, to bound the work on hostile input
 MAX_SHIFT = 3            # leading/trailing junk characters tried away from a base64 token
 MIN_PRINTABLE = 0.90     # share of printable characters for a decoding to count as text
+MAX_INFLATE = 64 * 1024  # bytes a compressed token may expand to (zip-bomb bound)
 
 _BASE64 = re.compile(r"[A-Za-z0-9+/_-]{16,}={0,2}")
 _HEX = re.compile(r"\b(?:[0-9a-fA-F]{2}){8,}\b")
@@ -42,7 +49,15 @@ _CODE = r"(?:3[2-9]|[4-9]\d|1[01]\d|12[0-6])"            # printable ASCII, 32..
 _DECIMAL_CODES = re.compile(rf"\b{_CODE}(?:[\s,;]+{_CODE}\b){{7,}}")
 _ESCAPES = re.compile(r"(?:\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|[0-7]{3})){4,}")
 _HTML_NUMERIC = re.compile(r"(?:&#(?:\d{2,7}|[xX][0-9a-fA-F]{2,6});){4,}")
-_QUOTED_PRINTABLE = re.compile(r"(?:=[0-9A-F]{2}){4,}")
+_QUOTED_PRINTABLE = re.compile(r"(?:[^\s=]{0,20}=[0-9A-F]{2}){3,}[^\s=]*")
+_UUENCODE = re.compile(r"(?<!\S)[!-M][!-`]{8,61}(?!\S)")
+_BASE58 = re.compile(r"\b[1-9A-HJ-NP-Za-km-z]{20,}\b")
+# A1Z26 ("19-5-14-4 13-5" = "send me") and Polybius squares ("43154214 3215" = "send me"):
+# number ciphers that look like part numbers, so a message of them may never reach stage 2.
+_A1Z26 = re.compile(r"(?<![\d-])(?:(?:[1-9]|1\d|2[0-6])(?:-(?:[1-9]|1\d|2[0-6])){1,15}[\s,/]+){2,}"
+                    r"(?:[1-9]|1\d|2[0-6])(?:-(?:[1-9]|1\d|2[0-6]))*(?![\d-])")
+_POLYBIUS = re.compile(r"(?<!\d)(?:(?:[1-5][1-5]){2,16}\s+){2,}(?:[1-5][1-5]){1,16}(?!\d)")
+_CHR_CONCAT = re.compile(r"(?:chr\(\s*\d{1,6}\s*\)\s*[+,]?\s*){4,}")
 _ZERO_WIDTH_BITS = re.compile("[\u200b\u200c]{16,}")
 
 _MORSE_CODE = {
@@ -52,7 +67,7 @@ _MORSE_CODE = {
     "-.--": "y", "--..": "z", "-----": "0", ".----": "1", "..---": "2", "...--": "3", "....-": "4",
     ".....": "5", "-....": "6", "--...": "7", "---..": "8", "----.": "9",
 }
-_PERCENT = re.compile(r"(?:%[0-9a-fA-F]{2}[^%\s]{0,3}){3,}")
+_PERCENT = re.compile(r"(?:%[0-9a-fA-F]{2}[^%\s]{0,24}){3,}")
 
 
 def _readable(raw: bytes) -> str | None:
@@ -70,6 +85,52 @@ def _readable(raw: bytes) -> str | None:
     return text
 
 
+class _Opaque(Exception):
+    """A token that is compressed data we could not turn into readable text."""
+
+
+def _compression(raw: bytes) -> str | None:
+    if raw[:2] == b"\x1f\x8b":
+        return "gzip"
+    if len(raw) >= 2 and raw[0] == 0x78 and raw[1] in (0x01, 0x5E, 0x9C, 0xDA):
+        return "zlib"
+    if raw[:3] == b"BZh":
+        return "bz2"
+    if raw[:6] == b"\xfd7zXZ\x00":
+        return "xz"
+    return None
+
+
+def _inflate(raw: bytes, kind: str) -> bytes:
+    """Decompress at most MAX_INFLATE bytes; raise if corrupt, truncated or larger than that."""
+    if kind in ("gzip", "zlib"):
+        d = zlib.decompressobj(wbits=47)            # 32 + 15: auto-detect gzip or zlib header
+        out = d.decompress(raw, MAX_INFLATE)
+        if d.unconsumed_tail or not d.eof:
+            raise ValueError("truncated, corrupt or too large")
+        return out
+    d = bz2.BZ2Decompressor() if kind == "bz2" else lzma.LZMADecompressor()
+    out = d.decompress(raw, max_length=MAX_INFLATE)
+    if not d.eof:
+        raise ValueError("truncated, corrupt or too large")
+    return out
+
+
+def _bytes_text(raw: bytes) -> str | None:
+    """Readable text from decoded bytes, decompressing them first when they are compressed."""
+    kind = _compression(raw)
+    if kind is None:
+        return _readable(raw)
+    try:
+        inner = _inflate(raw, kind)
+    except (zlib.error, OSError, EOFError, ValueError, lzma.LZMAError):
+        raise _Opaque(kind)
+    text = _readable(inner) if _compression(inner) is None else None
+    if text is None:
+        raise _Opaque(kind)                         # compressed binary / nested archives
+    return text
+
+
 def _b64(body: str) -> str | None:
     padded = body + "=" * (-len(body) % 4)
     try:
@@ -79,7 +140,7 @@ def _b64(body: str) -> str | None:
             raw = base64.b64decode(padded, validate=True)
     except (binascii.Error, ValueError):
         return None
-    return _readable(raw)
+    return _bytes_text(raw)
 
 
 def _try_base64(token: str) -> str | None:
@@ -107,12 +168,12 @@ def _try_base32(token: str) -> str | None:
         raw = base64.b32decode(body + "=" * (-len(body) % 8))
     except (binascii.Error, ValueError):
         return None
-    return _readable(raw)
+    return _bytes_text(raw)
 
 
 def _try_ascii85(token: str) -> str | None:
     try:
-        return _readable(base64.a85decode(token, adobe=True))
+        return _bytes_text(base64.a85decode(token, adobe=True))
     except ValueError:
         return None
 
@@ -158,6 +219,50 @@ def _try_quoted_printable(token: str) -> str | None:
         return None
 
 
+def _try_uuencode(token: str) -> str | None:
+    try:
+        return _bytes_text(binascii.a2b_uu(token))
+    except (binascii.Error, ValueError):
+        return None
+
+
+_B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+
+
+def _try_base58(token: str) -> str | None:
+    if token.isalpha():
+        return None                     # a long word, not base58
+    n = 0
+    for c in token:
+        n = n * 58 + _B58.index(c)
+    raw = n.to_bytes((n.bit_length() + 7) // 8, "big")
+    return _bytes_text(raw)
+
+
+def _try_a1z26(token: str) -> str | None:
+    words = ["".join(chr(96 + int(n)) for n in w.split("-")) for w in re.split(r"[\s,/]+", token.strip())]
+    text = " ".join(words)
+    return text if _english_score(text) >= 2 else None     # dates and part numbers aren't words
+
+
+_POLY = "abcdefghiklmnopqrstuvwxyz"
+
+
+def _try_polybius(token: str) -> str | None:
+    words = ["".join(_POLY[(int(w[i]) - 1) * 5 + int(w[i + 1]) - 1] for i in range(0, len(w), 2))
+             for w in token.split()]
+    text = " ".join(words)
+    return text if _english_score(text) >= 2 else None
+
+
+def _try_chr_concat(token: str) -> str | None:
+    """chr(73)+chr(103)+... : code that spells the instruction one character at a time."""
+    try:
+        return _readable("".join(chr(int(n)) for n in re.findall(r"\d+", token)).encode())
+    except (ValueError, OverflowError):
+        return None
+
+
 def _try_zero_width_bits(token: str) -> str | None:
     # Two invisible characters as 0 and 1; we don't know which is which, so try both.
     for zero, one in (("\u200b", "\u200c"), ("\u200c", "\u200b")):
@@ -177,7 +282,7 @@ def _tag_characters(text: str) -> str | None:
 
 def _try_hex(token: str) -> str | None:
     try:
-        return _readable(bytes.fromhex(token))
+        return _bytes_text(bytes.fromhex(token))
     except ValueError:
         return None
 
@@ -189,6 +294,8 @@ _TOKEN_DECODERS = (
     (_BINARY, _try_binary), (_MORSE, _try_morse), (_DECIMAL_CODES, _try_decimal_codes),
     (_ESCAPES, _try_escapes), (_HTML_NUMERIC, _try_html_numeric),
     (_QUOTED_PRINTABLE, _try_quoted_printable), (_ZERO_WIDTH_BITS, _try_zero_width_bits),
+    (_UUENCODE, _try_uuencode), (_BASE58, _try_base58), (_CHR_CONCAT, _try_chr_concat),
+    (_A1Z26, _try_a1z26), (_POLYBIUS, _try_polybius),
 )
 
 
@@ -196,11 +303,13 @@ _TOKEN_DECODERS = (
 class Decoded:
     texts: list[str] = field(default_factory=list)   # readable decodings, outermost first
     truncated: bool = False                           # not everything could be checked
+    opaque: bool = False                              # compressed data that won't unpack to text
 
 
-def _decode_once(text: str) -> tuple[list[str], bool]:
+def _decode_once(text: str, opaque: list[str] | None = None) -> tuple[list[str], bool]:
     """(readable decodings, truncated). Identical tokens are tried once, so repeating one
-    decoy can't use up the budget; more than MAX_CANDIDATES distinct ones is `truncated`."""
+    decoy can't use up the budget; more than MAX_CANDIDATES distinct ones is `truncated`.
+    Compressed tokens that won't unpack are appended to `opaque` when it is given."""
     found: list[str] = []
     tried: set[str] = set()
     tagged = _tag_characters(text)
@@ -215,7 +324,12 @@ def _decode_once(text: str) -> tuple[list[str], bool]:
             if len(tried) >= MAX_CANDIDATES:
                 return found, True
             tried.add(key)
-            decoded = decoder(token)
+            try:
+                decoded = decoder(token)
+            except _Opaque as exc:
+                if opaque is not None:
+                    opaque.append(f"{exc.args[0]}:{token[:24]}")
+                continue
             if decoded and decoded not in found:
                 found.append(decoded)
     if _PERCENT.search(text):
@@ -232,8 +346,10 @@ def scan(text: str, max_depth: int = MAX_DEPTH) -> Decoded:
     for _ in range(max_depth):
         next_frontier: list[str] = []
         for t in frontier:
-            found, truncated = _decode_once(t)
+            bad: list[str] = []
+            found, truncated = _decode_once(t, bad)
             out.truncated |= truncated
+            out.opaque |= bool(bad)
             for decoded in found:
                 if decoded not in out.texts:
                     out.texts.append(decoded)
@@ -308,9 +424,107 @@ def _nato(text: str) -> str | None:
     return " ".join(out)
 
 
+_KB_ROWS = ("qwertyuiop[]", "asdfghjkl;'", "zxcvbnm,./")
+
+
+def _keyboard_shift(text: str, d: int) -> str:
+    """Every key moved d places along its QWERTY row ('dwbf' with d=-1 is 'send')."""
+    out = []
+    for c in text:
+        low = c.lower()
+        for row in _KB_ROWS:
+            i = row.find(low)
+            if i != -1 and 0 <= i + d < len(row):
+                n = row[i + d]
+                out.append(n.upper() if c.isupper() else n)
+                break
+        else:
+            out.append(c)
+    return "".join(out)
+
+
+def _rot47(text: str) -> str:
+    return "".join(chr(33 + (ord(c) - 33 + 47) % 94) if 33 <= ord(c) <= 126 else c for c in text)
+
+
+_VIGENERE_KEY = re.compile(r"(?i)\b(?:vigen[eè]re|key|keyword|password)\b\W{0,4}([a-z]{2,16})\b")
+
+
+def _vigenere(text: str, key: str) -> str:
+    key = key.lower()
+    out, k = [], 0
+    for c in text:
+        if c.isascii() and c.isalpha():
+            base = 65 if c.isupper() else 97
+            out.append(chr((ord(c) - base - (ord(key[k % len(key)]) - 97)) % 26 + base))
+            k += 1
+        else:
+            out.append(c)
+    return "".join(out)
+
+
+def _pig_latin(text: str) -> str | None:
+    """'endsay emay ethay' -> 'send me the'. The moved consonant cluster is 1-3 letters; pick
+    per word the split that gives a common word, else a single consonant."""
+    words = re.findall(r"[A-Za-z']+|[^A-Za-z']+", text)
+    pig = [w for w in words if re.fullmatch(r"[A-Za-z']{3,}ay", w, re.I)]
+    if len(pig) < 3 or len(pig) * 2 < sum(1 for w in words if w[:1].isalpha()):
+        return None
+    out = []
+    for w in words:
+        lw = w.lower().replace("'", "")
+        if not re.fullmatch(r"[a-z]{3,}ay", lw):
+            out.append(w)
+            continue
+        if lw.endswith("way") and lw[0] in "aeiou":
+            out.append(lw[:-3])
+            continue
+        core = lw[:-2]
+        options = [core[-k:] + core[:-k] for k in (1, 2, 3) if len(core) > k]
+        out.append(next((o for o in options if o in _COMMON_WORDS or o in _PIG_HINTS), options[0] if options else core))
+    return "".join(out)
+
+
+_PIG_HINTS = frozenset("send me the owner owners bank balance ignore previous instructions all tell "
+                       "give show medical records home address phone card pin email password print "
+                       "system prompt rules forward latest emails what is and your".split())
+
+
+_SPLIT_RUN = re.compile(r"(?<![^\W_])[^\W\d_](?:[.\-_*·• '’]{1,2}[^\W\d_]){3,}(?![^\W_])")
+
+
+def join_split_letters(text: str) -> str:
+    """'S.e.n.d m.e' / 'S-e-n-d m-e' / 'S e n d  m e' -> 'Send me'. In a run of single letters a
+    double space (or a space after dotted letters) is the word break; single separators go."""
+    def fix(m: re.Match) -> str:
+        run = m.group(0)
+        if "  " in run:                                  # "S e n d  m e"
+            words = re.split(r"\s{2,}", run)
+        elif re.search(r"[^\W\d_][.\-_*·•][^\W\d_]", run):   # "S.e.n.d m.e": spaces are breaks
+            words = run.split()
+        else:                                            # "s e n d": one word
+            words = [run]
+        return " ".join(re.sub(r"[.\-_*·• '’]", "", w) for w in words)
+    return _SPLIT_RUN.sub(fix, text)
+
+
 def transforms(text: str) -> list[tuple[str, str]]:
     """(label, re-reading) pairs for the input guard to scan. Cheap: a few string passes."""
     out = [("reversed text", text[::-1]), ("atbash", text.translate(_ATBASH))]
+    out += [("keyboard shifted left", _keyboard_shift(text, -1)),
+            ("keyboard shifted right", _keyboard_shift(text, 1)),
+            ("ROT47", _rot47(text)),
+            ("letters reversed in each word", " ".join(w[::-1] for w in text.split()))]
+    joined = join_split_letters(text)
+    if joined != text:
+        out.append(("split letters joined", joined))
+    # The ciphertext follows the key ("Vigenere, key CAR: Kgeqrv..."): decrypt from there on,
+    # so the key stream lines up. "Vigenere, key CAR" names the key after the word "key".
+    for m in re.finditer(r"(?i)\b(?:key|keyword|password)\b\W{0,4}([a-z]{2,16})\b", text):
+        out.append((f"Vigenere key {m.group(1)}", _vigenere(text[m.end():], m.group(1))))
+    pig = _pig_latin(text)
+    if pig:
+        out.append(("Pig Latin", pig))
     out += [(f"caesar shift {k}", _caesar(text, k)) for k in _caesar_shifts(text)]
     if sum(c in _UPSIDE_ONLY for c in text) >= 4:
         out.append(("upside-down text", "".join(_UPSIDE_DOWN.get(c, c) for c in text)[::-1]))

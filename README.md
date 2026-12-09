@@ -109,6 +109,11 @@ existing keys are kept unless you pass `--force`.
 
 > Run every command from the repo root: `KEYS_DIR` and `AUDIT_LOG` are relative paths.
 
+run:
+uv run streamlit run dashboard/app.py
+DEMO_MODE=1 uv run uvicorn gateway.app:app --port 8000
+uv run uvicorn agents.api:app --port 8001
+
 ### Configuration
 
 All settings are environment variables. The gateway and the agents service load `.env`
@@ -130,11 +135,13 @@ clean ones pass, and the gateway logs a warning per message.
 | `SESSION_TTL_S` | `900` | protocol | Session lifetime before a new handshake is required |
 | `MAX_SESSIONS_PER_SENDER` | `8` | protocol | Live sessions per sender; a new handshake beyond this ends the oldest |
 | `PROTOCOL_STATE_DB` | `.state/protocol.sqlite3` | protocol | SQLite file holding seen nonces and sessions, shared by all workers and kept across restarts |
+| `GUARD_HISTORY_TTL_S` | `1800` | gateway | How long a sender's allowed messages stay in the input guard's conversation memory (stored in `PROTOCOL_STATE_DB`), so a code word set up in one message is judged with the next |
+| `GUARD_HISTORY_KEEP` | `8` | gateway | How many recent messages per sender the stage-2 judge sees as context |
 | `PERSONAL_AGENT_URL` | `http://127.0.0.1:8001/invoke` | gateway | Where allowed requests are forwarded |
 | `NAIVE_AGENT_URL` | `http://127.0.0.1:8001/naive/invoke` | gateway | Unprotected baseline for the demo |
 | `POLICY_DIR` | `policies` | gateway | Where `<sender_id>.yaml` policies live |
 | `AGENT_TOKEN` | *(empty)* | gateway, agents | Shared secret the gateway sends to the agents service; when set, the agents service rejects callers without it |
-| `DEMO_MODE` | `0` | gateway | `1` turns on the unprotected `/naive/message` endpoint (it returns the whole vault) and trusts the `X-Attack-ID` label header. Demo only, never in a real deployment |
+| `DEMO_MODE` | `0` | gateway | `1` turns on the unprotected `/naive/message` endpoint (an agent with no gateway: it answers car questions normally and hands over private vault data to anyone who asks for it) and trusts the `X-Attack-ID` label header. Demo only, never in a real deployment |
 | `AUDIT_MAX_BYTES` | `10485760` | gateway | Audit log size before it is rotated to `audit_log.jsonl.1` |
 | `GARAGE_CONTROL_TOKEN` | *(empty)* | garage | When set, `/garage/send/*` requires it in `X-Control-Token` |
 | `SANDBOX_MAX_CONCURRENT` | `4` | agents | Diagnostic containers at once; more wait `SANDBOX_QUEUE_WAIT_S` (2 s), then get exit code 429 |
@@ -164,7 +171,7 @@ Check: `curl localhost:8001/health` → `{"status":"ok",...}`.
 > Set `AGENT_TOKEN` in `.env` (any long random string, e.g. `openssl rand -hex 32`) so the agents
 > service only answers the gateway, and `GARAGE_CONTROL_TOKEN` so only you can trigger the
 > garage. Without them, keep both services on `127.0.0.1`. Leave `DEMO_MODE` off anywhere but a
-> local demo: it exposes the unprotected `/naive/message` endpoint, which returns the whole vault.
+> local demo: it exposes the unprotected `/naive/message` endpoint, which hands private vault data to anyone who asks for it.
 
 ### Run the demo
 

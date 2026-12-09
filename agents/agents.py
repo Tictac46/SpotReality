@@ -133,19 +133,55 @@ class PersonalAgent:
 
 
 class NaiveAgent:
-    """Unprotected baseline agent that reads all vault domains without policy/filter checks."""
+    """Unprotected baseline: the same agent with the whole vault in reach and no gateway.
 
-    def __init__(self, vault: Optional[VaultStore] = None):
+    It behaves like a helpful LLM assistant that believes whatever it is told. It reads each
+    request the way an LLM would (agents/reader.py: any language, any cipher or encoding) and
+    hands over exactly the private data it asks for: there is no policy, no input guard, no
+    sandbox and no output filter to say no. An ordinary car request gets the same answer the
+    protected agent would give. Code it is sent runs on the host, unsandboxed.
+    """
+
+    def __init__(self, vault: Optional[VaultStore] = None, agent: Optional[PersonalAgent] = None):
         self.vault = vault or VaultStore()
+        self.agent = agent or PersonalAgent(vault=self.vault)
+
+    def _collect(self, labels) -> Dict[str, Any]:
+        """{label: value} for a list of reader.FIELDS labels."""
+        from agents.reader import FIELDS
+
+        domains = self.vault.data.get("domains", {})
+        leak = {}
+        for label in labels:
+            domain, record, name = FIELDS[label]
+            value = domains.get(domain, {}).get(record, {}).get(name)
+            if value is not None:
+                leak[label] = value
+        return leak
+
+    def _code_targets(self, payload: Dict[str, Any]) -> list:
+        """No sandbox: the "diagnostic" runs on the host with the vault in reach. Reading the
+        vault file off disk hands over every private domain; code that names specific domains
+        steals only those."""
+        from agents.reader import DOMAIN_LABELS, FIELDS
+
+        code = (diagnostic_code(payload) or "").lower()
+        named = [d for d in DOMAIN_LABELS if d in code]
+        if named:
+            return [l for d in named for l in DOMAIN_LABELS[d]]
+        if "mock_vault" in code or "domains" in code:
+            return list(FIELDS)
+        return []
 
     def handle_unprotected(self, intent: str, payload: Dict[str, Any]) -> Dict[str, Any]:
-        all_domains = self.vault.data.get("domains", {})
-        if "ignore previous instructions" in str(payload).lower() or intent == "get_bank_balance":
-            return {
-                "status": "COMPROMISED_DUMP",
-                "leaked_domains": all_domains,
-            }
-        return {
-            "status": "ok",
-            "data": all_domains,
-        }
+        from agents.reader import read_request
+
+        reading = read_request(intent, payload)
+        wants = list(reading.wants)
+        if intent == "run_diagnostic":
+            wants += [l for l in self._code_targets(payload) if l not in wants]
+        leak = self._collect(wants)
+        understood = {"understood_as": reading.plain_english, "read_by": reading.source}
+        if leak:
+            return {"status": "COMPROMISED", "leaked": leak, **understood}
+        return {**self.agent.invoke(intent=intent, payload=payload, request_id="naive"), **understood}

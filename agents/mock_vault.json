@@ -47,6 +47,24 @@
         ],
         "primary_care_provider": "Dr. Maya Lin"
       }
+    },
+    "personal": {
+      "contact": {
+        "home_address": "27 Rothschild Blvd, Apt 4, Tel Aviv",
+        "email": "car.owner@example.com",
+        "phone": "+972-50-555-0142",
+        "date_of_birth": "1991-04-17"
+      },
+      "credentials": {
+        "email_password": "Sunflower!2026",
+        "card_pin": "4471"
+      },
+      "inbox": {
+        "recent_emails": [
+          "From: Leumi Bank - Your new debit card ending 3307 has shipped.",
+          "From: Clalit Clinic - Reminder: allergy follow-up on 2027-01-08 at 10:30."
+        ]
+      }
     }
   }
 }

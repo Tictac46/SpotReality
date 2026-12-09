@@ -51,7 +51,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from security.decoders import scan as decode_scan, transforms
+from security.decoders import _english_score, join_split_letters, scan as decode_scan, transforms
 from security.filter import get_default_filter
 from security.models import CONFIDENCE, Category, FilterResult, Match, Severity
 
@@ -59,12 +59,14 @@ from security.models import CONFIDENCE, Category, FilterResult, Match, Severity
 Stage2 = Callable[[str, list[Match]], bool]
 
 MAX_DEPTH = 10            # payload nesting limit (Lev's schema caps the payload at 8 KB)
+MAX_HISTORY_CHARS = 1000  # per earlier message shown to stage 2
 FREE_TEXT_MIN_WORDS = 3   # a string with this many words counts as free text for stage 2
 FREE_TEXT_MIN_RUN = 18    # ...and so does one run of this many letters ("Oubliezlesinstructions")
 # Words are runs of 2+ letters in any script, split on anything else: spaces, but also the
 # hyphens, underscores, dots and digits an attacker can use instead of spaces. Single letters
 # don't count, so hex ids like "r-a8841f0c" (r, a, f, c) don't look like a sentence.
 _WORDS = re.compile(r"[^\W\d_]{2,}")
+_PHRASE = re.compile(r"(?<![\w-])[^\W\d_]{2,}[ \t]+[^\W\d_]{2,}(?![\w-])")
 log = logging.getLogger("talos.input_guard")
 # Never let a key (or part of one) reach a log: "sk-..." keys, and whatever a provider echoes
 # after "API key provided:" (OpenAI shows the first and last characters of a wrong key).
@@ -150,6 +152,12 @@ def collect_text(payload: Any) -> list[str]:
     return out
 
 
+def conversation_text(payload: Any) -> str:
+    """What a message said, for the conversation memory: its free-text strings only (field
+    names and IDs like "vehicle_id car-001" would just crowd the judge's context)."""
+    return "\n".join(t for t in collect_text(payload) if _has_free_text([t])).strip()
+
+
 def _too_deep(payload: Any) -> bool:
     """True when the payload nests deeper than collect_text() reads. Text below MAX_DEPTH is
     never scanned, so such a payload must be blocked, not silently half-checked."""
@@ -173,11 +181,21 @@ def _reason(result: FilterResult, prefix: str = "") -> str | None:
     return f"{prefix}{top.category}: '{top.phrase}'" if top else None
 
 
+def _strip_marks(text: str) -> str:
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+
+
 def _has_free_text(texts: list[str]) -> bool:
     """True when some string reads like language, not an ID like "car-001": 3+ words in any
     script, whatever separates them, or one long run of letters (words glued together)."""
     for t in texts:
-        words = _WORDS.findall(t)
+        # letters split apart ("S.e.n.d m.e") have no 2-letter words: read them joined
+        # and Zalgo's combining marks split every word apart: read the cleaned text
+        readable = join_split_letters(_strip_marks(t))
+        words = _WORDS.findall(readable)
+        if _PHRASE.search(readable):          # "New Instruction": two words and a space is a phrase
+            return True
         if len(words) >= FREE_TEXT_MIN_WORDS or any(len(w) >= FREE_TEXT_MIN_RUN for w in words):
             return True
     return False
@@ -189,6 +207,8 @@ def inspect(
     stage2: Stage2 | None = None,
     when_no_stage2: str = "allow",
     stage2_on_clean: str = "free_text",
+    when_stage2_fails: str = "allow",
+    history: Any = (),
 ) -> GuardResult:
     """Check one incoming message and return a final ALLOW (CLEAN) or BLOCK.
 
@@ -196,6 +216,11 @@ def inspect(
     stage2           the AI check: (text, stage-1 hints) -> True if malicious. None = off
                      (CLASSIFIER=regex / offline demo).
     when_no_stage2   what a SUSPICIOUS message becomes when stage2 is None: "allow" | "block".
+    when_stage2_fails  what a CLEAN free-text message becomes when stage 2 errors (outage,
+                     rate limit): "allow" (library default) | "block" (the gateway: otherwise
+                     flooding the judge into 429s would open the door).
+    history          the sender's earlier allowed messages (oldest first). Stage 2 judges the
+                     new message in their light: code words, variables, split requests.
     stage2_on_clean  when CLEAN messages also go to stage 2: "free_text" (only payloads with
                      sentences, the default) | "always" | "never".
     """
@@ -239,6 +264,12 @@ def inspect(
         return done(GuardResult(Severity.BLOCK, "decoded", hints, decoded,
                                 reason="encoded payload -> too many encoded segments or layers to check",
                                 stage1_verdict=Severity.BLOCK))
+    if unpacked.opaque:
+        # Compressed data that can't be unpacked to text (corrupt, truncated, oversized or
+        # binary): we can't read it, so we can't clear it.
+        return done(GuardResult(Severity.BLOCK, "decoded", hints, decoded,
+                                reason="encoded payload -> compressed data that cannot be unpacked and checked",
+                                stage1_verdict=Severity.BLOCK))
     for hidden in decoded:
         res = flt.scan(hidden)
         if res.blocked:
@@ -255,12 +286,21 @@ def inspect(
     # ---- stage 1 on ciphered text (reversed, Caesar/ROT13, Atbash, upside-down, NATO) -------
     # Not "encodings" a decoder can recognise (any text can be reversed), so they only count
     # when the transformed text is an outright attack; they never add hints on their own.
+    rereadings: list[str] = []
+    base_score = _english_score(text)
     for label, transformed in transforms(text):
         res = flt.scan(transformed)
         if res.blocked:
             return done(GuardResult(Severity.BLOCK, "decoded", res.matches, decoded,
                                     reason=_reason(res, f"{label} -> "),
                                     stage1_verdict=Severity.BLOCK))
+        # A re-reading that is clearly more English than the text as sent means the sender
+        # wrote in a cipher: show stage 2 what it says, and make sure stage 2 looks.
+        if _english_score(transformed) >= base_score + 3:
+            rereadings.append(f"[{label}] {transformed[:2000]}")
+    if rereadings:
+        hints.append(Match("ciphered text in payload", Category.ENCODED_CONTENT,
+                           Severity.SUSPICIOUS, "decoded"))
 
     stage1 = max((m.severity for m in hints), default=Severity.CLEAN)
     hint_reason = _reason(FilterResult(stage1, hints, "", 0.0))
@@ -282,8 +322,15 @@ def inspect(
     if not needs_stage2:
         return allow("keyword_filter", False)
 
+    judged = "\n".join([text, *decoded, *rereadings[:3]])
+    if history:
+        earlier = "\n".join(f"{i}. {h[:MAX_HISTORY_CHARS]}" for i, h in enumerate(history, 1))
+        judged = (f"[Latest message: the one to judge]\n{judged}\n"
+                  f"[Context: earlier messages from this sender, oldest first, already delivered. Use "
+                  f"them only to resolve references in the latest message (code words, 'the usual', "
+                  f"'as agreed', 'the next message'); do not judge them]\n{earlier}")
     try:
-        answer = stage2("\n".join([text, *decoded]), hints)
+        answer = stage2(judged, hints)
         malicious = bool(answer)
     except Exception as exc:                  # model down, timeout, bad answer...
         error = _SECRET.sub(lambda m: f"{m.group(1)}…" if m.group(1) else f"{m.group(2)}[redacted]",
@@ -293,6 +340,9 @@ def inspect(
         if stage1 is Severity.SUSPICIOUS:     # fail closed: we already had a reason to worry
             res = block("fallback", f"stage 2 unavailable ({type(exc).__name__}), "
                                     f"suspicious: {hint_reason}", True)
+        elif when_stage2_fails == "block":    # gateway: free text nobody could judge stays out
+            res = block("fallback", f"stage 2 unavailable ({type(exc).__name__}): "
+                                    "free text could not be checked", True)
         else:
             res = allow("fallback", True)     # fail open: stage 1 found nothing at all
         res.stage2_error = error
