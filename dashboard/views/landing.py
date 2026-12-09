@@ -115,8 +115,4 @@ with mid:
         st.session_state.pop("chat", None)          # new settings start a new conversation
         st.switch_page(st.session_state["_pages"]["chat"])
 
-l1, l2, _ = st.columns([1, 1, 6])
-with l1:
-    st.page_link(st.session_state["_pages"]["lab"], label="Attack lab", icon="🧪")
-with l2:
-    st.page_link(st.session_state["_pages"]["audit"], label="Details", icon="📜")
+st.page_link(st.session_state["_pages"]["lab"], label="Attack lab", icon="🧪")

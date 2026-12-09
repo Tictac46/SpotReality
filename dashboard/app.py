@@ -1,7 +1,8 @@
 """Team Talos dashboard: the router, with a navigation bar on every page.
 
     landing   Home (default page, "/"): choose, per data category, what the outside AI may get
-    audit     Details: the security console, the gateway's audit log, red/green
+    audit     Details: the security console, the gateway's audit log, red/green. Not in the bar:
+              open it with Ctrl+, (Cmd+, on a Mac) or /details
     chat      attack the personal AI in a chat; the top-right toggle switches Talos on/off
     lab       the original layer-by-layer attack lab
 
@@ -32,4 +33,25 @@ PAGES = {
     "lab": st.Page(VIEWS / "lab.py", title="Attack lab", icon="🧪", url_path="lab"),
 }
 st.session_state["_pages"] = PAGES
-st.navigation(list(PAGES.values()), position="top").run()
+nav = st.navigation(list(PAGES.values()), position="top")
+
+# Details is kept out of sight: no tab in the bar, opened with Ctrl+, (Cmd+, on a Mac) on any
+# page. The shortcut clicks a hidden link to it, so the switch keeps the session (chat, settings).
+st.markdown("<style>header a[href$='/details'], .st-key-details_shortcut"
+            " { display: none !important; }</style>", unsafe_allow_html=True)
+with st.container(key="details_shortcut"):
+    st.page_link(PAGES["audit"], label="Details")
+st.html("""<script>
+if (!document.__talosDetailsShortcut) {
+  document.__talosDetailsShortcut = true;
+  document.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && (e.key === "," || e.code === "Comma")) {
+      e.preventDefault();
+      const link = document.querySelector(".st-key-details_shortcut a");
+      if (link) { link.click(); } else { window.location.assign("/details"); }
+    }
+  }, true);
+}
+</script>""", unsafe_allow_javascript=True)
+
+nav.run()
