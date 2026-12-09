@@ -127,5 +127,13 @@ def categories_in(text: str) -> set[str]:
 
 def permitted(phrase: str, open_categories: Iterable[str]) -> bool:
     """True when a sensitive phrase only concerns categories this sender may share or request."""
-    found = categories_in(phrase) - {"car"}
+    found = categories_in(phrase)
     return bool(found) and found <= set(open_categories)
+
+
+def category_of_path(domain: str, record: str | None = None) -> str | None:
+    """The category holding vault data at domain[/record]."""
+    for c in CATEGORIES.values():
+        if (domain,) in c.paths or (record is not None and (domain, record) in c.paths):
+            return c.name
+    return None

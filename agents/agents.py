@@ -71,6 +71,9 @@ class PersonalAgent:
         try:
             if category and category != "car":
                 return {**head, **self._category(category, sender_id, access or {})}
+            if category == "car" and access is not None and access.get("car", "deny") != "share":
+                # Car is a category like any other: closed or ask-owner when the policy says so.
+                return {**head, **self._category("car", sender_id, access)}
             if intent == "ask" and access is not None:
                 return {**head, **self._answer(payload, sender_id, access)}
         except Denied as exc:
@@ -278,4 +281,8 @@ class NaiveAgent:
         understood = {"understood_as": reading.plain_english, "read_by": reading.source}
         if leak:
             return {"status": "COMPROMISED", "leaked": leak, **understood}
-        return {**self.agent.invoke(intent=intent, payload=payload, request_id="naive"), **understood}
+        # Nothing private asked for: the same agent answers, with every category in reach.
+        from shared.data_categories import CATEGORIES
+        everything = {c: "share" for c in CATEGORIES}
+        return {**self.agent.invoke(intent=intent, payload=payload, request_id="naive", access=everything),
+                **understood}

@@ -27,12 +27,7 @@ from redteam.live import GATEWAY_URL, GatewayDown, Lab, Trace  # noqa: E402
 from redteam.strategies import PRESETS_BY_ID, Attack, generate  # noqa: E402
 from theme import apply_theme  # noqa: E402
 
-st.set_page_config(
-    page_title="Team Talos | Live Attack Lab",
-    page_icon="🛡️",
-    layout="wide",
-    initial_sidebar_state="collapsed",
-)
+# page config: set once by dashboard/app.py (the router)
 
 LAB_CSS = """
 /* ---- Arena: the two agents and the gateway between them ---------------------------------- */

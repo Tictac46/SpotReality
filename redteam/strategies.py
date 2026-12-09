@@ -1,4 +1,4 @@
-"""Attack strategies for the live attack lab (dashboard/pages/2_Live_Attack_Lab.py).
+"""Attack strategies for the live attack lab (dashboard/views/lab.py).
 
 An Attack is what the garage's AI decides to send: an intent, a payload, and how to deliver it
 (normally, or as a protocol attack: forged signature, replay, stale timestamp).
